@@ -1,0 +1,10 @@
+{
+  "name": "pi-kit",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Personal pi extension workspace: contracts + resilience/safety/orchestration packages.",
+  "license": "MIT",
+  "scripts": {
+    "test": "pnpm -r test"
+  }
+}

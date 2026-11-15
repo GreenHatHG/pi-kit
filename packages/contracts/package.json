@@ -1,0 +1,9 @@
+{
+  "name": "@jooooody0710/pi-kit-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Types-only contracts for pi-kit cross-extension events. Zero runtime code.",
+  "license": "MIT",
+  "types": "src/index.ts",
+  "main": "src/index.ts"
+}

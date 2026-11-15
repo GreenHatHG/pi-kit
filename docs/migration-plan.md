@@ -1,0 +1,78 @@
+# pi-kit Migration & Refactor Plan
+
+> Status: design settled, Batch 1 pending.
+> Generated this session, after the grill process (Q1–Q7) plus the advisor-review REDIRECT corrections.
+
+## 1. Settled Decisions
+
+| # | Decision | Content |
+|---|------|------|
+| Q1 | Repo shape | Monorepo with pnpm workspace; packages stay independently installable and publishable |
+| Q2 | Watchdog split | core (dumb timer, fires idle events) / policy (interactive nudge / tmux exit-file / `check()` hook) / enabler (`/watchdog on` + env, manual flip) |
+| Q3 | Merge strategy | **No merges** — existing packages keep their identity and are only re-homed into the workspace |
+| Q4 | Control surface | settings.json is the source of truth; `/kit` is a runtime-toggle UI only (never writes settings); guards support per-project overrides; no new env vars (keep `PI_WATCHDOG_ON_STOP`, which tmux scripts already rely on) |
+| Q5 | Migration order | Incremental, watchdog first; old packages stay installed until the new ones reach parity, then old entries are removed from settings.json |
+| Q6 | Contracts shape | types-only package, consumer devDependency + `import type`; **keep existing event names** (`watchdog:check` / `watchdog:stopped`), renames deferred until the compat layer exists |
+| Q7 | watchdog / pi-retry boundary | watchdog nudges itself (session-level action); truncation is a "successful return" to pi-retry and never enters its error classification; truncation is not solved in code — watchdog is enabled by human judgment |
+
+## 2. Layer Map (documented, not enforced)
+
+- - **Resilience** (keep the stream alive): pi-retry, watchdog
+- - **Safety / discipline**: bash-guard, run-limit, commit-guard
+- - **Orchestration**: goal-mode, tmux-subagent
+- - **Observability**: pi-metrics (maplezzk, only this one is used), tool-token-est
+- - **Capability / environment**: qmd-index, doubao-translate, kitmux, session-manager, web-access, vcc, command-history, context-inspector, pi-models
+
+## 3. Hard Architectural Rules (confirmed after advisor review)
+
+1. **watchdog must not nudge while a retry is pending**. Pi emits `agent_end` once per internal retry attempt; watchdog already reads the newest decision from each (`run-scan.ts:46`, `watchdog.ts:189-194`) — this behavior must be preserved.
+2. **when watchdog is disabled, goal-mode / subagent completion paths must keep working**. Today goal-mode's `wireWatchdog` handlers simply never fire without the events — this "graceful absence" must be preserved.
+3. **contracts are a behavior document, not just type names**. The verified semantics below must be written into contracts:
+   - `watchdog:check` payload carries a mutable `event.answer` field that goal-mode fills in synchronously (EventEmitter drops return values); no answer = the built-in model check runs as usual.
+   - `watchdog:stopped` is how goal-mode learns the nudge cap was hit (failure accounting), not just "stopped".
+4. **no "zero downstream requirements" promise**: these packages ship raw TypeScript (`main: index.ts`) loaded directly by pi. `import type` should be erased by the loader, but that needs one experiment: only after a standalone package that type-imports contracts installs and loads successfully does contracts publish; until then it stays workspace-internal.
+5. settings persistence uses the existing `pi config` / `settings.json` / project `.pi/settings.json` model; `/kit` is a runtime toggle only.
+
+## 4. Target Structure
+
+```
+pi-kit/
+  docs/
+    architecture.md        # layers + boundary rules + migration batches
+    migration-plan.md      # this file
+  packages/
+    contracts/             # types-only，devDependency
+      src/events.ts        # watchdog:check / watchdog:stopped types + answer fill semantics
+    watchdog/              # Batch 2 splits core/policy/enabler
+    run-limit/  commit-guard/  bash-guard/   # migrated one per batch, behavior unchanged
+    goal-mode/             # Batch 3 rewires to contracts-typed events
+    tmux-subagent/
+  pnpm-workspace.yaml
+```
+
+## 5. Batch Plan (each batch ≤10 files / ≤400 lines; stop after each batch for review + commit)
+
+### Batch 1 — Scaffolding (current batch; no existing code touched)
+- [ ] `pi-kit/` skeleton: `pnpm-workspace.yaml`, root `package.json`, `.gitignore`, short `README.md`
+- [ ] `packages/contracts/`：`package.json` + `src/events.ts`（types the **existing** event names, with answer fill-semantics comments）+ `src/index.ts`
+- [ ] `docs/architecture.md` (~80 lines)
+
+### Batch 2 — Watchdog split
+- [ ] migrate watchdog source in (own batch; git accounting handled separately)
+- [ ] core / policy / enabler split; behavior unchanged (tests keep passing)
+
+### Batch 3 — goal-mode decoupling
+- [ ] migrate goal-mode; `wireWatchdog` moves to contracts-typed events (names unchanged for now, types only)
+
+### Batch 4+ — remaining packages, one per batch
+- [ ] run-limit → commit-guard → bash-guard → tmux-subagent → the two observability packages
+- [ ] after each package migrates and reaches parity, remove its old entry from `~/.pi/agent/settings.json` and point to the workspace path
+
+### Validation Gate (blocks contracts publishing)
+- [ ] experiment: a raw-TS package that `import type`s contracts installs standalone and loads in pi → contracts publishes only after this passes
+
+## 6. Explicit Non-Goals
+- no package merges (Q3)
+- no auto-enable heuristics for watchdog (truncation handled by human judgment)
+- no nudges pushed into pi-retry's retry channel
+- `/kit` never writes settings files
