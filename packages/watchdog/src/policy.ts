@@ -1,12 +1,18 @@
+import { spawn } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
 import type {
 	AgentSettledEvent,
+	AgentToolResult,
 	ExtensionContext,
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import {
+	BAD_DECISION_NOTE,
+	type Decision,
 	type ExternalCheckAnswer,
 	type ExternalCheckEvent,
+	type StopDecision,
 	WATCHDOG_CHECK_EVENT,
 	CONTINUATION_MESSAGE_TYPE,
 	continuationText,
@@ -17,29 +23,35 @@ import {
 	EMPTY_REPLY_NOTE,
 	FOLD_MESSAGE_TYPE,
 	TOOL_NAME,
+	STOP_MESSAGE_TYPE,
 } from "./constants.ts";
-import { armCountdown } from "./countdown.ts";
+import { armCountdown, teardown } from "./countdown.ts";
 import { type DecisionCardData } from "./decision-card.ts";
 import { MODE_POLICY } from "./mode.ts";
-import { decisionOutcome, lastAssistantText, settledMessages } from "./run-scan.ts";
+import { decisionOutcome, lastAssistantText, settledMessages, turnCarriesText } from "./run-scan.ts";
 import {
 	clearCountdown,
+	createExchangeId,
 	getDecisionWindow,
 	getEmptyStreak,
 	getPendingProactiveStop,
 	getPi,
 	isRunning,
+	isSilentStopWarned,
 	isSuspended,
+	type PendingProactiveStop,
 	setDecisionWindow,
 	setEmptyStreak,
 	setLastMistake,
+	setOnStopFired,
 	setPendingProactiveStop,
 	stopWithoutCtx,
 	setActiveCtx,
 	setSilentStopWarned,
+	hasOnStopFired,
 	state,
 } from "./state.ts";
-import { publishState, renderStatus } from "./status.ts";
+import { publishState, publishStopped, renderStatus } from "./status.ts";
 import { isRecord } from "./utils.ts";
 
 /** After this many silent checks in a row, tell the user the model looks broken. */
@@ -220,4 +232,118 @@ export function sendExternalContinuation(ctx: ExtensionContext, message: string 
 		return;
 	}
 	renderStatus(ctx);
+}
+
+// ---------- external stop contracts (moved from decide-tool.ts) ----------
+
+/**
+ * Write the history card for an AI-initiated stop taken outside a decision turn.
+ *
+ * A check leaves a trace on the timeline by itself (its hint, its reply, its result card). A proactive
+ * stop has no check behind it, so without this row the watchdog goes quiet with nothing on screen but
+ * the status bar blinking off — the user cannot tell the AI finished on purpose from the plugin dying.
+ * A history record, so it stays readable in `/tree` and never enters the model context.
+ */
+export function recordProactiveStop(stop: PendingProactiveStop) {
+	getPi().appendEntry<DecisionCardData>(DECISION_ENTRY_TYPE, {
+		// The card and the fold marker share one id, so a card can be read next to the range it explains.
+		exchangeId: stop.exchangeId,
+		outcome: "stop",
+		decision: stop.decision,
+		reply: stop.reply,
+		proactive: true,
+		suspended: stop.suspended,
+		nudgeCount: stop.nudgeCount,
+		maxNudges: state.maxNudges,
+		ts: Date.now(),
+	});
+}
+
+/**
+ * Write the marker that closes a proactive stop's fold range.
+ *
+ * Sent after the run rather than from the tool: a `pi.sendMessage` from a running tool defers to
+ * turn_end, which is too late — the wrap-up text the AI wrote after the tool call sits queued in front
+ * of it, and would end up on the wrong side of the range. Written here, the marker lands last, naming
+ * the tool call so folding can find the range without depending on the order it was saved in.
+ */
+export function markProactiveStop(stop: PendingProactiveStop) {
+	getPi().sendMessage(
+		{
+			customType: STOP_MESSAGE_TYPE,
+			content: "",
+			display: false,
+			details: { exchangeId: stop.exchangeId, toolCallId: stop.toolCallId },
+		},
+		{ triggerTurn: false },
+	);
+}
+
+
+/**
+ * The "stop" half of the tool, shared by a check answer and a proactive stop: soft-stop, remember what it
+ * was (proactive stops are recorded once the run settles, so the AI's wrap-up lands inside the folded
+ * range), then end the turn with a terminating tool result.
+ *
+ * `terminate: true` is what `ctx.abort()` used to do here: pi skips the follow-up model call after this
+ * batch, so no further moves ride along. Unlike an abort it never throws, so pi writes no synthesized
+ * "request ended" row. It does not erase text the model already streamed — a tool call only runs after its
+ * assistant message is complete — but that text stays inside the proactive stop's fold range either way, so
+ * nothing extra is paid for keeping it.
+ */
+export function stopWatchdog(
+	toolCallId: string,
+	decision: StopDecision,
+	note: string | undefined,
+	ctx: ExtensionContext,
+): AgentToolResult<unknown> {
+	// PI_WATCHDOG_ON_STOP hook: run an external command when the AI stops the watchdog, e.g. touch an exit file or `tmux wait-for -S done` for a parent (subagent) to wait on.
+	// Once per run: a second stop (or a child process inheriting this env re-running the chain, e.g.
+	// a test suite spawned by a sub-agent) must not re-run it — a stale wait-for or kill-session
+	// from a repeat firing kills the wrong pane.
+	const onStop = process.env.PI_WATCHDOG_ON_STOP?.trim();
+	if (onStop && !hasOnStopFired()) {
+		setOnStopFired(true);
+		// Stamp the flight recorder so a "mystery SIGHUP + exit=98" can be attributed after the fact.
+		const dbg = process.env.PI_SUBAGENT_DEBUG?.trim();
+		if (dbg) {
+			try {
+				appendFileSync(dbg, `${new Date().toISOString()} ON_STOP fired (watchdog stop path: ${toolCallId})\n`);
+			} catch {}
+		}
+		// Write the pidfile HERE, not at session_start: the ON_STOP chain this spawn creates compares
+		// its $PPID against the pidfile, and this process IS that $PPID. A session_start-time snapshot
+		// went stale whenever the pi host replaced itself (reload, restart), so the guard compared a
+		// dead pid against a live one and silently skipped the whole wrap-up. Writing at stop time
+		// makes writer and $PPID the same process by construction — nothing to drift.
+		const pidFile = process.env.PI_WATCHDOG_PIDFILE?.trim();
+		if (pidFile) {
+			try {
+				writeFileSync(pidFile, `${process.pid}\n`);
+			} catch {}
+		}
+		spawn("sh", ["-c", onStop], { stdio: "ignore", detached: true }).unref();
+	}
+	// Soft stop: in keep mode this only pauses us until the user talks again.
+	teardown(ctx, false);
+	// Always announce "the AI declared done" — keep mode's nap is only a monitoring detail, and a
+	// consumer (e.g. a verification gate) must see the done signal even when the watchdog sleeps on.
+	publishStopped("ai-stop", isSuspended());
+	// Capture the nap now: a user message between here and agent_settled resumes us, and the card
+	// would read fresh state instead of the state the stop actually left.
+	const decisionWindow = getDecisionWindow();
+	if (decisionWindow !== null) decisionWindow.suspended = isSuspended();
+	if (decisionWindow === null) {
+		// No check turn: hold the record until the run settles. The marker has to be the last row of the turn
+		// it closes, and the card describes a stop that is over.
+		setPendingProactiveStop({
+			exchangeId: createExchangeId(),
+			toolCallId,
+			decision,
+			reply: note,
+			suspended: isSuspended(),
+			nudgeCount: state.nudgeCount,
+		});
+	}
+	return { content: [{ type: "text", text: "OK." }], details: {}, terminate: true };
 }
