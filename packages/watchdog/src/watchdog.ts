@@ -9,8 +9,8 @@ import type {
 	SessionShutdownEvent,
 	SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
+import { onSessionStart } from "./enabler.ts";
 import { registerWatchdogCommand } from "./command.ts";
-import { parseConfig, parseEnvConfig } from "./config.ts";
 import { continuationText } from "./constants.ts";
 import { armCountdown, resumeWatchdog, teardown } from "./countdown.ts";
 import { markProactiveStop, recordProactiveStop } from "./decide-tool.ts";
@@ -20,7 +20,6 @@ import { registerWatchdogContextFolding } from "./fold.ts";
 import { MODE_POLICY } from "./mode.ts";
 import { onAgentSettled, onToolCall } from "./policy.ts";
 import { decisionOutcome, lastAssistantText, runError, runWasAborted, settledMessages } from "./run-scan.ts";
-import { startWatchdog } from "./start.ts";
 import {
 	clearCountdown,
 	getDecisionWindow,
@@ -41,7 +40,6 @@ import {
 	state,
 } from "./state.ts";
 import { publishState, renderStatus } from "./status.ts";
-import { isRestoredReason } from "./utils.ts";
 
 /** After this many silent checks in a row, tell the user the model looks broken. */
 const EMPTY_STREAK_WARN = 3;
@@ -92,42 +90,6 @@ export default function (extensionApi: ExtensionAPI) {
 }
 
 // ---------- what each hook does ----------
-
-/** Session opened: auto-start when the env var asks for it. */
-function onSessionStart(event: SessionStartEvent, ctx: ExtensionContext) {
-	// Reload means a manual hot-reload mid-session: the watchdog was already shut down for it, and
-	// auto-restarting here would count down on a session that did no work yet. /watchdog starts it again.
-	if (event.reason === "reload") {
-		if (parseEnvConfig()?.ok) {
-			ctx.ui.notify("watchdog: not auto-started after reload; /watchdog to restart", "info");
-		}
-		return;
-	}
-	const envConfig = parseEnvConfig();
-	if (envConfig?.ok && !isRunning()) {
-		// Env start and the manual command share startWatchdog; folding is handled by the context hook either way.
-		startWatchdog(
-			ctx,
-			envConfig.timeoutSeconds,
-			envConfig.message ?? "", // Extra instruction only; the trigger line never changes.
-			envConfig.maxNudges,
-			envConfig.keepAlive,
-			isRestoredReason(event.reason), // Resumed sessions wait for the first agent_settled.
-		);
-	} else {
-		// Env var set but bad: say why, don't skip silently.
-		const raw = process.env.PI_WATCHDOG?.trim();
-		if (raw && raw !== "0" && raw !== "false" && raw !== "1" && raw !== "true") {
-			const r = parseConfig(raw);
-			if (!r.ok) {
-				ctx.ui.notify(
-					`watchdog: bad PI_WATCHDOG (${r.error}), not started. Usage: PI_WATCHDOG="timeout=30 max=100 message=continue mode=keep"`,
-					"warning",
-				);
-			}
-		}
-	}
-}
 
 /** A run started: stop counting and forget any pause. */
 function onAgentStart(_event: AgentStartEvent, ctx: ExtensionContext) {
