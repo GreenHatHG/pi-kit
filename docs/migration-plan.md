@@ -58,8 +58,13 @@ pi-kit/
 - [ ] `docs/architecture.md` (~80 lines)
 
 ### Batch 2 — Watchdog split
-- [ ] migrate watchdog source in (own batch; git accounting handled separately)
-- [ ] core / policy / enabler split; behavior unchanged (tests keep passing)
+- [x] migrate watchdog source in (own batch; git accounting handled separately) — a6d95bc, db737af
+- [x] core / policy / enabler split; behavior unchanged (153/153 tests pass at every commit)
+  - 2b-1: decision-turn handlers (onToolCall, onAgentSettled) → `src/policy.ts` — 49d8527
+  - 2b-2: external-check contract → `policy.ts`; `check.ts` becomes a re-export shim — c7b8a3e
+  - 2b-3: PI_WATCHDOG_ON_STOP hook, pidfile, proactive-stop cards → `policy.ts` — 8346781
+  - 2b-4: env auto-start (onSessionStart) → `src/enabler.ts` — 0583d2d
+  - Resulting layout: `watchdog.ts` = lifecycle wiring (194 lines) · `policy.ts` = decision turns + external contracts (349) · `enabler.ts` = human on/off (46) · core timer stays in `countdown.ts` / `state.ts` / `check.ts`
 
 ### Batch 3 — goal-mode decoupling
 - [ ] migrate goal-mode; `wireWatchdog` moves to contracts-typed events (names unchanged for now, types only)
