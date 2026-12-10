@@ -1,6 +1,6 @@
 # pi-kit Migration & Refactor Plan
 
-> Status: design settled, Batch 1 pending.
+> Status: design settled, Batch 1+2 done. **Superseded in part by v3.1 (2026-12-05)**: cross-plugin coordination moves to pi ≥0.87.0's `agent_before_settle` boundary, and the watchdog's countdown lives INSIDE the boundary handler (host awaits it; no revival send on `agent_settled`). Requires the pi 0.85.x → 0.87.1 upgrade first. See `docs/ai-context/handovers/20261120-watchdog-cross-plugin-coordination-redesign.md`.
 > Generated this session, after the grill process (Q1–Q7) plus the advisor-review REDIRECT corrections.
 
 ## 1. Settled Decisions
@@ -8,11 +8,11 @@
 | # | Decision | Content |
 |---|------|------|
 | Q1 | Repo shape | Monorepo with pnpm workspace; packages stay independently installable and publishable |
-| Q2 | Watchdog split | core (dumb timer, fires idle events) / policy (interactive nudge / tmux exit-file / `check()` hook) / enabler (`/watchdog on` + env, manual flip) |
+| Q2 | Watchdog split | core (dumb timer, fires idle events) / policy (interactive nudge / tmux exit-file; v3.1: countdown in-boundary, + global continuation cap; revival send deleted) / enabler (`/watchdog on` + env, manual flip) |
 | Q3 | Merge strategy | **No merges** — existing packages keep their identity and are only re-homed into the workspace |
 | Q4 | Control surface | settings.json is the source of truth; `/kit` is a runtime-toggle UI only (never writes settings); guards support per-project overrides; no new env vars (keep `PI_WATCHDOG_ON_STOP`, which tmux scripts already rely on) |
 | Q5 | Migration order | Incremental, watchdog first; old packages stay installed until the new ones reach parity, then old entries are removed from settings.json |
-| Q6 | Contracts shape | types-only package, consumer devDependency + `import type`; **keep existing event names** (`watchdog:check` / `watchdog:stopped`), renames deferred until the compat layer exists |
+| Q6 | Contracts shape | types-only package, consumer devDependency + `import type`. **v3 change**: contracts type the `agent_before_settle` result (`{ entries, continue }`) instead of the `watchdog:check`/`watchdog:stopped` bus events — those are deleted under v3 once consumers migrate |
 | Q7 | watchdog / pi-retry boundary | watchdog nudges itself (session-level action); truncation is a "successful return" to pi-retry and never enters its error classification; truncation is not solved in code — watchdog is enabled by human judgment |
 
 ## 2. Layer Map (documented, not enforced)
@@ -26,10 +26,8 @@
 ## 3. Hard Architectural Rules (confirmed after advisor review)
 
 1. **watchdog must not nudge while a retry is pending**. Pi emits `agent_end` once per internal retry attempt; watchdog already reads the newest decision from each (`run-scan.ts:46`, `watchdog.ts:189-194`) — this behavior must be preserved.
-2. **when watchdog is disabled, goal-mode / subagent completion paths must keep working**. Today goal-mode's `wireWatchdog` handlers simply never fire without the events — this "graceful absence" must be preserved.
-3. **contracts are a behavior document, not just type names**. The verified semantics below must be written into contracts:
-   - `watchdog:check` payload carries a mutable `event.answer` field that goal-mode fills in synchronously (EventEmitter drops return values); no answer = the built-in model check runs as usual.
-   - `watchdog:stopped` is how goal-mode learns the nudge cap was hit (failure accounting), not just "stopped".
+2. **when watchdog is disabled, goal-mode / subagent completion paths must keep working**. v2: `wireWatchdog` handlers simply never fire without the events; v3: absence = no `agent_before_settle` handler registered. Both forms of "graceful absence" must be preserved.
+3. **contracts are a behavior document, not just type names**. v2 semantics (`event.answer` slot, `watchdog:stopped` as cap-hit signal) are SUPERSEDED — the mutable answer slot was a last-writer-wins race. v3 semantics to document instead: boundary result composition (later handler's `continue` overrides; `undefined` passes through; handler throw keeps accumulated decisions; invalid entries wipe the whole dispatch), and mandatory entry-append when continuing after a done-reply (`canContinue` fails on assistant-last context).
 4. **no "zero downstream requirements" promise**: these packages ship raw TypeScript (`main: index.ts`) loaded directly by pi. `import type` should be erased by the loader, but that needs one experiment: only after a standalone package that type-imports contracts installs and loads successfully does contracts publish; until then it stays workspace-internal.
 5. settings persistence uses the existing `pi config` / `settings.json` / project `.pi/settings.json` model; `/kit` is a runtime toggle only.
 
@@ -42,10 +40,10 @@ pi-kit/
     migration-plan.md      # this file
   packages/
     contracts/             # types-only，devDependency
-      src/events.ts        # watchdog:check / watchdog:stopped types + answer fill semantics
+      src/events.ts        # v3: agent_before_settle result types ({ entries, continue }); v2 bus-event types deleted after migration
     watchdog/              # Batch 2 splits core/policy/enabler
     run-limit/  commit-guard/  bash-guard/   # migrated one per batch, behavior unchanged
-    goal-mode/             # Batch 3 rewires to contracts-typed events
+    goal-mode/             # Batch 3: own agent_before_settle handler (v3), wireWatchdog deleted
     tmux-subagent/
   pnpm-workspace.yaml
 ```
@@ -54,7 +52,7 @@ pi-kit/
 
 ### Batch 1 — Scaffolding (current batch; no existing code touched)
 - [ ] `pi-kit/` skeleton: `pnpm-workspace.yaml`, root `package.json`, `.gitignore`, short `README.md`
-- [ ] `packages/contracts/`：`package.json` + `src/events.ts`（types the **existing** event names, with answer fill-semantics comments）+ `src/index.ts`
+- [ ] `packages/contracts/`：`package.json` + `src/events.ts`（v3: types the `agent_before_settle` boundary result; the v2 bus-event answer-slot semantics are obsolete）+ `src/index.ts`
 - [ ] `docs/architecture.md` (~80 lines)
 
 ### Batch 2 — Watchdog split
@@ -66,10 +64,16 @@ pi-kit/
   - 2b-4: env auto-start (onSessionStart) → `src/enabler.ts` — 0583d2d
   - Resulting layout: `watchdog.ts` = lifecycle wiring (194 lines) · `policy.ts` = decision turns + external contracts (349) · `enabler.ts` = human on/off (46) · core timer stays in `countdown.ts` / `state.ts` / `check.ts`
 
-### Batch 3 — goal-mode decoupling
-- [ ] migrate goal-mode; `wireWatchdog` moves to contracts-typed events (names unchanged for now, types only)
+### Batch 3 — watchdog v3.1 rewire (in-boundary countdown; current batch)
+- [ ] prerequisite: upgrade pi 0.85.x → ≥0.87.1 (`agent_before_settle` does not exist on 0.85.x)
+- [ ] nudge path → `agent_before_settle` handler owning the countdown in-band (poll loop: Esc / editor-text / activity checks, MAX_HOLD bound, empty-streak warn, maxNudges cap → `continue: false`), nudge entry `{ type: "custom_message", customType: DECISION_MESSAGE_TYPE, details: { exchangeId } }` + `continue: true`
+- [ ] delete: `sendMessage({ triggerTurn: true })` nudge in `sendDecision`, `agent_settled` re-arm (`waitingForIdle`), revival-send plan; `agent_settled` keeps only proactive-stop bookkeeping
+- [ ] keep unchanged: decision turns (`tool_call` gate), folding, decision cards, proactive-stop cards, tmux `PI_WATCHDOG_ON_STOP`, `/watchdog on` enabler
 
-### Batch 4+ — remaining packages, one per batch
+### Batch 4 — goal-mode decoupling
+- [ ] migrate goal-mode; v2 plan was contracts-typed bus events; v3 plan: goal-mode registers its own `agent_before_settle` handler (own ledger + own maxSends), `wireWatchdog` deleted
+
+### Batch 5+ — remaining packages, one per batch
 - [ ] run-limit → commit-guard → bash-guard → tmux-subagent → the two observability packages
 - [ ] after each package migrates and reaches parity, remove its old entry from `~/.pi/agent/settings.json` and point to the workspace path
 
@@ -81,3 +85,4 @@ pi-kit/
 - no auto-enable heuristics for watchdog (truncation handled by human judgment)
 - no nudges pushed into pi-retry's retry channel
 - `/kit` never writes settings files
+- no static plugin→plugin imports (industry anti-pattern; breaks graceful absence) — cross-plugin policy lives in each plugin's own boundary handler, plus the watchdog's cap
