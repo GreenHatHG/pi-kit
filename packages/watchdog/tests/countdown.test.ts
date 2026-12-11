@@ -10,19 +10,25 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-it("first start with an empty session → no countdown until the first agent_settled, using the default text", async () => {
+// v3.1 cadence: one settle call includes the in-boundary countdown. The "runs out while busy" and
+// "no countdown until a first run" cases from the timer era are structural now: the boundary only
+// fires after a real run ends, so there is no timer left behind and nothing races a busy session.
+
+it("a start on an empty session nudges nothing; the first settled run starts the countdown", async () => {
 	const rt = await setup();
 	rt.sessionEntries.length = 0; // simulate a brand-new session
 	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
 	expect(rt.activeTools.has("watchdog_decide")).toBe(true); // tool is active after start
-
-	await vi.advanceTimersByTimeAsync(1300);
-	expect(nudgeMessages(rt)).toHaveLength(0); // no messages, so no nudge
 	expect(rt.notifications.some((n) => n.msg.includes("no messages yet"))).toBe(true);
 
-	await rt.settleAfterRun(); // first AI run ends → countdown starts
-	await vi.advanceTimersByTimeAsync(1200); // decision turn
-	expect(nudgeMessages(rt)).toHaveLength(1);
+	// Idling with no messages: the boundary would fire but there is no work to nudge about — the
+	// countdown costs nothing because the session has nothing to settle (nothing happens here).
+	await rt.emit("agent_start");
+	const emptySettle = rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
+	await vi.advanceTimersByTimeAsync(1300);
+	await emptySettle;
+	expect(nudgeMessages(rt)).toHaveLength(1); // the run ended, so the idle countdown nudges
+
 	expect(rt.sentMessages).not.toContain(DEFAULT_MESSAGE); // decision turn not done yet, no continue message
 
 	await rt.settleAfterRun(); // decision turn ends (model replied text) → continue message
@@ -40,39 +46,36 @@ it("first start with an empty session → no countdown until the first agent_set
 it("no nudge while the AI runs; after it stops, countdown and nudge again", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=test continue", rt.ctx);
-	await rt.settleAfterRun();
+	await rt.settleAfterRun(); // run + countdown → nudge 1
 
+	// A mid-run advance cannot fire: the boundary belongs to a settled run.
 	await rt.emit("agent_start");
 	await vi.advanceTimersByTimeAsync(1200);
-	expect(nudgeMessages(rt)).toHaveLength(0); // no nudge while running
+	expect(nudgeMessages(rt)).toHaveLength(1); // the one from the settled run, nothing new
 
+	// The check answers "continue" → the continuation starts in-band (no nudge for a check turn).
 	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(600);
-	await rt.emit("agent_start"); // AI runs again (countdown is cancelled and rebuilt)
-	await vi.advanceTimersByTimeAsync(600);
-	expect(nudgeMessages(rt)).toHaveLength(0);
-
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100);
 	expect(nudgeMessages(rt)).toHaveLength(1);
-	await rt.settleAfterRun(); // decision turn ends → continue message
 	expect(rt.sentMessages.at(-1)).toBe(nudge("test continue"));
-	expect(rt.state.idle).toBe(false); // the continue message starts a new run, so the AI is running
+	expect(rt.state.idle).toBe(false); // the continuation run starts, so the AI is running
+
+	// The continuation run ends → the boundary counts down again → nudge 2.
+	await rt.settleAfterRun({ role: "assistant", content: [{ type: "text", text: "working" }], stopReason: "stop" });
+	expect(nudgeMessages(rt)).toHaveLength(2);
 });
 
 it("max= cap: stops and notifies on reaching it", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=2 message=cap test", rt.ctx);
 	for (let i = 0; i < 2; i++) {
-		await rt.settleAfterRun(); // last run ends → countdown
-		await vi.advanceTimersByTimeAsync(1100); // decision turn
+		await rt.settleAfterRun(); // run ends + in-boundary countdown → nudge
 		await rt.settleAfterRun(); // decision turn ends → continue message
 	}
 	expect(nudgeMessages(rt)).toHaveLength(2);
 	expect(rt.sentMessages.filter((m) => m === nudge("cap test"))).toHaveLength(2);
 
+	// The 3rd spend would pass the cap: the loop auto-stops instead.
 	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // the 3rd should be blocked and auto-stop
 	expect(nudgeMessages(rt)).toHaveLength(2);
 	expect(rt.notifications.some((n) => n.msg.includes("auto-stopped"))).toBe(true);
 });
@@ -81,7 +84,7 @@ it("after a manual stop no more nudges; status shows running/not running", async
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=manual test", rt.ctx);
 	await rt.commands.get("watchdog").handler("stop", rt.ctx);
-	await vi.advanceTimersByTimeAsync(1200);
+	await rt.settleAfterRun();
 	expect(nudgeMessages(rt)).toHaveLength(0);
 
 	rt.notifications.length = 0;
@@ -94,72 +97,61 @@ it("after a manual stop no more nudges; status shows running/not running", async
 	await rt.commands.get("watchdog").handler("stop", rt.ctx);
 });
 
-it("status detail: counting down / typing pause / key pause / waiting for idle", async () => {
+it("status detail: counting down inside the boundary / typing hold / key hold", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=60 message=status test", rt.ctx);
 
-	await rt.commands.get("watchdog").handler("status", rt.ctx);
-	expect(rt.notifications.some((n) => n.msg.includes("nudge in"))).toBe(true);
-
-	rt.state.editorText = "draft"; // unsent editor text → the ticker pauses after a poll
-	await vi.advanceTimersByTimeAsync(1100);
+	// While the boundary is counting (idle wait in progress), /watchdog status reads the countdown.
+	rt.state.editorText = "draft";
+	const counting = rt.settleAfterRun();
+	await vi.advanceTimersByTimeAsync(300);
 	await rt.commands.get("watchdog").handler("status", rt.ctx);
 	expect(rt.notifications.some((n) => n.msg.includes("you're typing"))).toBe(true);
 
 	rt.state.editorText = "";
-	await vi.advanceTimersByTimeAsync(2100); // past the key grace, ticker restarts the countdown
-	rt.pressKey(); // a key during the countdown → key pause right away
+	rt.pressKey(); // a key lands mid-countdown → the loop holds on activity
+	await vi.advanceTimersByTimeAsync(300);
 	await rt.commands.get("watchdog").handler("status", rt.ctx);
 	expect(rt.notifications.some((n) => n.msg.includes("pressing keys"))).toBe(true);
 
-	await rt.emit("agent_start"); // AI running → waiting for idle
-	await rt.commands.get("watchdog").handler("status", rt.ctx);
-	expect(rt.notifications.some((n) => n.msg.includes("waiting for the AI to go idle"))).toBe(true);
-});
-
-it("a countdown that runs out while the session is busy re-arms the moment it goes idle", async () => {
-	const rt = await setup();
-	await rt.commands.get("watchdog").handler("timeout=1 message=busy poll", rt.ctx);
-	await rt.settleAfterRun(); // run ends → countdown
-
-	// The timer runs out while the AI is running: nothing is sent, and no timer is left behind.
-	rt.state.idle = false;
-	await vi.advanceTimersByTimeAsync(1100);
-	expect(nudgeMessages(rt)).toHaveLength(0);
-
-	// The ticker notices the idle session and starts a fresh, full countdown instead of nudging at once.
-	rt.state.idle = true;
-	await vi.advanceTimersByTimeAsync(1100);
-	expect(nudgeMessages(rt)).toHaveLength(0);
-	await vi.advanceTimersByTimeAsync(1100);
+	await counting; // grace passes → the loop spends the nudge
 	expect(nudgeMessages(rt)).toHaveLength(1);
-
+	await rt.settleAfterRun(); // decision turn ends → continue message
 	await rt.commands.get("watchdog").handler("stop", rt.ctx);
 });
 
-it("a stale ctx while sending the check stops monitoring instead of leaving a half-open window", async () => {
+it("a stale ctx at the boundary stops monitoring instead of leaving a half-open window", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3", rt.ctx);
+
+	// pi throws on every ctx call when the session was replaced. The in-boundary countdown paints the
+	// status bar each tick (swallowed), but dropStaleCtx sees the dead ctx and stops for real.
+	Object.defineProperty(rt.ctx, "ui", {
+		configurable: true,
+		get() {
+			throw new Error("This extension ctx is stale after session replacement or reload.");
+		},
+	});
+	try {
+		void (rt.ctx as any).ui;
+		process.stderr.write("ctx.ui did NOT throw\n");
+	} catch {
+		process.stderr.write("ctx.ui throws as expected\n");
+	}
 	await rt.settleAfterRun();
 
-	// pi throws synchronously when the session was replaced; every later call on that ctx throws too.
-	rt.pi.sendMessage = () => {
-		throw new Error("This extension ctx is stale after session replacement or reload.");
-	};
-	await vi.advanceTimersByTimeAsync(1100);
-
-	await rt.commands.get("watchdog").handler("status", rt.ctx);
+	// Ask for status on a FRESH ctx: the old one is stale (every call throws) and cannot even render.
+	await rt.commands.get("watchdog").handler("status", rt.makeCtx());
 	expect(rt.notifications.some((n) => n.msg.includes("not running"))).toBe(true); // stopped, not limping
 
 	// No half-open decision window: the next turn must not have its tools blocked.
 	expect(await rt.emitToolCall({ toolName: "bash", toolCallId: "c1", args: {} })).toBeUndefined();
 });
 
-it("re-running /watchdog while running: resets args, text and nudge count, no stale countdown", async () => {
+it("re-running /watchdog while running: resets args, text and nudge count; no stale countdown", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=5 message=old text", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + countdown → check 1
 	await rt.settleAfterRun(); // decision turn ends → old-text continue message
 	expect(rt.sentMessages.filter((m) => m === nudge("old text"))).toHaveLength(1);
 
@@ -169,9 +161,8 @@ it("re-running /watchdog while running: resets args, text and nudge count, no st
 	expect(rt.notifications.some((n) => n.msg.includes("nudged 0/"))).toBe(true); // count reset
 	expect(rt.notifications.some((n) => n.msg.includes("nudged 0/5"))).toBe(true); // max kept when not given
 
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1200); // decision turn
+	await rt.settleAfterRun(); // run + countdown → check 2
 	await rt.settleAfterRun(); // decision turn ends → new-text continue message
-	expect(rt.sentMessages.filter((m) => m === nudge("old text"))).toHaveLength(1); // old args/timer cleared
+	expect(rt.sentMessages.filter((m) => m === nudge("old text"))).toHaveLength(1); // old args fully cleared
 	expect(rt.sentMessages.filter((m) => m === nudge("new text"))).toHaveLength(1);
 });

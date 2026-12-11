@@ -16,7 +16,8 @@ it("valid PI_WATCHDOG: session_start auto-starts, nudges with the custom text af
 	await rt.emit("session_start", { reason: "startup" });
 	expect(rt.notifications.some((n) => n.msg.includes("monitoring started"))).toBe(true);
 
-	await vi.advanceTimersByTimeAsync(1300); // decision turn
+	// v3.1: the countdown lives in the boundary — the first settled run starts (and finishes) it.
+	await rt.settleAfterRun();
 	expect(nudgeMessages(rt)).toHaveLength(1);
 	await rt.settleAfterRun(); // decision turn ends → continue message
 	expect(rt.sentMessages.at(-1)).toBe(nudge("env text"));
@@ -36,9 +37,10 @@ it("/resume: monitoring starts but does not count down right away, first agent_s
 	await vi.advanceTimersByTimeAsync(5000);
 	expect(rt.sentMessages).toHaveLength(0);
 
-	// after real work (one finished AI run) the normal countdown starts
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1300); // decision turn
+	// after real work (one finished AI run) the boundary counts down and nudges: the restored-skip
+	// consumed the first boundary, so the countdown runs on the NEXT settle.
+	await rt.settleAfterRun(); // first boundary: skipped (restored), the run settles
+	await rt.settleAfterRun(); // second boundary: countdown → nudge (decision turn)
 	await rt.settleAfterRun(); // decision turn ends → continue message
 	expect(rt.sentMessages.at(-1)).toBe(nudge("env text"));
 

@@ -76,8 +76,7 @@ it("an aborted boundary run supersedes a continue answer: superseded card + fold
 it("a text-only check is a mistake too: card names it, the next check carries the note, the text row stays", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=text only", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // check 1
+	await rt.settleAfterRun(); // run + countdown → check 1 opens
 
 	// The model wrote a careful answer instead of calling watchdog_decide: a text answer never counts, and
 	// it is a mistake the next check should name — not a blanket "no answer".
@@ -85,15 +84,15 @@ it("a text-only check is a mistake too: card names it, the next check carries th
 		role: "assistant",
 		content: [{ type: "text", text: "still working" }],
 		stopReason: "stop",
-	});
+	}); // closes check 1 as empty (mistake recorded)
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" }); // run + countdown → check 2
 
 	expect(cards(rt)[0]).toMatchObject({
 		outcome: "empty",
 		reply: expect.stringContaining("answered with text instead of calling"),
 	});
 
-	await vi.advanceTimersByTimeAsync(1100); // check 2: names the text answer
-	const nudges = nudgeMessages(rt);
+	const nudges = nudgeMessages(rt); // check 2's nudge names the text answer
 	expect(nudges).toHaveLength(2);
 	expect((nudges[1] as { content: string }).content).toContain("your own mistake");
 	expect((nudges[1] as { content: string }).content).toContain("answered with text");
@@ -115,8 +114,7 @@ it("a text-only check is a mistake too: card names it, the next check carries th
 it("a mixed batch (blocked tool + an answer) folds whole: the next check carries no mistake note", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=mixed", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // check 1 opens
+	await rt.settleAfterRun(); // run + countdown → check 1 opens
 
 	// The model reached for bash and also answered in the same batch: the answer wins, so the exchange
 	// folds whole — a mistake note would dangle with its evidence folded away.
@@ -129,10 +127,8 @@ it("a mixed batch (blocked tool + an answer) folds whole: the next check carries
 		],
 		stopReason: "toolUse",
 	});
-	// The continuation starts a real work turn; settle it before the next countdown can fire.
+	// The continuation starts a real work turn; settling it runs the countdown → check 2.
 	await rt.settleAfterRun({ role: "assistant", content: [{ type: "text", text: "working" }], stopReason: "stop" });
-
-	await vi.advanceTimersByTimeAsync(1100); // check 2
 	const nudges = nudgeMessages(rt);
 	expect(nudges).toHaveLength(2);
 	expect((nudges[1] as { content: string }).content).not.toContain("your own mistake");
@@ -168,19 +164,18 @@ it("a text-only check still spends the budget and restarts the countdown", async
 it("a check where the model made a mistake keeps its row and names the mistake in the next check", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=mistake", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // check 1 opens
+	await rt.settleAfterRun(); // run + countdown → check 1 opens
 
 	// The model reached for a wrong tool in the check turn: the block records the mistake.
 	const blocked = await rt.emitToolCall({ toolName: "bash", toolCallId: "c1", input: {} });
 	expect(blocked?.block).toBe(true);
-	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" }); // closes check 1 (mistake)
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" }); // run + countdown → check 2
 
 	// The card says what the model actually did, not a blanket "no answer".
 	expect(cards(rt)[0]).toMatchObject({ outcome: "empty", reply: expect.stringContaining('tried to call "bash"') });
 
 	// And the next check's prompt names the mistake, so the model can learn from a failure it sees.
-	await vi.advanceTimersByTimeAsync(1100); // check 2 opens
 	const nudges = nudgeMessages(rt);
 	expect(nudges).toHaveLength(2);
 	expect((nudges[1] as { content: string }).content).toContain("your own mistake");
@@ -200,14 +195,13 @@ it("a check where the model made a mistake keeps its row and names the mistake i
 it("a clean empty check (no mistake, provider silence) folds whole with no mistake note", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=clean empty", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // check 1
+	await rt.settleAfterRun(); // run + countdown → check 1
 
 	// True provider silence: no text, no tool call, so the mistake stays undefined.
-	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" }); // closes check 1 (empty)
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" }); // run + countdown → check 2
 	expect(cards(rt)[0]).toMatchObject({ outcome: "empty", reply: EMPTY_REPLY_NOTE });
 
-	await vi.advanceTimersByTimeAsync(1100); // check 2: no mistake note appended
 	const nudges = nudgeMessages(rt);
 	expect(nudges).toHaveLength(2);
 	expect((nudges[1] as { content: string }).content).not.toContain("your own mistake");

@@ -250,8 +250,7 @@ afterEach(() => {
 it("context hook: after the decision turn the request view has no decision exchange", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=fold test", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 	await rt.settleAfterRun(); // decision turn ends (model did not call stop) → continue message
 
 	const folded = (await rt.emitContext(rt.currentMessages())) as any[];
@@ -262,8 +261,7 @@ it("context hook: after the decision turn the request view has no decision excha
 it("context hook: after the AI calls watchdog_decide the whole decision exchange is removed", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=stop fold", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 	await rt.tools.get("watchdog_decide").execute("t1", { decision: "done" }, undefined, undefined, rt.ctx);
 	await rt.settleAfterRun(); // decision turn ends → stop fold marker
 
@@ -320,8 +318,7 @@ it("inside the decision window every tool but watchdog_decide is blocked; after 
 it("the continue message is sent only after the decision turn settles, and still uses the fixed trigger line", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=delayed send", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 	expect(nudgeMessages(rt)).toHaveLength(1);
 	expect(continuationMessages(rt)).toHaveLength(0); // not settled yet, so no continue message
 
@@ -355,8 +352,7 @@ it("the check turn's text is left in the session, since the watchdog reads only 
 it("a user message saved mid-check voids the check even when no queue is left to hint at it", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 
 	// A nudge is delivered as steer, so a message the user types is answered INSIDE the same run: by the time
 	// the turn settles their queue is empty and hasPendingMessages() reads false. The saved user row is what
@@ -377,8 +373,7 @@ it("a user message saved mid-check voids the check even when no queue is left to
 it("a user interjection during the decision turn → the check is void, no continue message, the exchange still folds", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 
 	rt.state.pendingMessages = 1; // the user queued one message
 	await rt.settleAfterRun({

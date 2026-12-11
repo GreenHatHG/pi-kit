@@ -12,7 +12,7 @@ afterEach(() => {
 it("keep mode: timeout nudges → watchdog_decide only pauses → an interactive message resumes", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 mode=keep message=keep test", rt.ctx);
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + countdown → decision turn
 	expect(nudgeMessages(rt)).toHaveLength(1);
 
 	// the AI calls watchdog_decide during the decision turn: pause, not off
@@ -20,14 +20,13 @@ it("keep mode: timeout nudges → watchdog_decide only pauses → an interactive
 	expect(JSON.stringify(r.content)).toContain("OK.");
 	expect(rt.activeTools.has("watchdog_decide")).toBe(true);
 
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1300);
-	expect(nudgeMessages(rt)).toHaveLength(1); // no nudge while paused
+	await rt.settleAfterRun(); // closes the check as a stop (pause) — no nudge while paused
+	expect(nudgeMessages(rt)).toHaveLength(1);
 
 	// the user sends a new message: auto-resume
 	await rt.emit("input", { text: "new task", source: "interactive" });
 	expect(rt.notifications.some((n) => n.msg.includes("resumed"))).toBe(true);
-	await vi.advanceTimersByTimeAsync(1200);
+	await rt.settleAfterRun(); // resumed run + countdown
 	expect(nudgeMessages(rt)).toHaveLength(2);
 	await rt.commands.get("watchdog").handler("stop", rt.ctx);
 });
@@ -35,23 +34,25 @@ it("keep mode: timeout nudges → watchdog_decide only pauses → an interactive
 it("keep mode: a nap keeps the status line and shows ⏱⏸ instead of the last waiting glyph", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 mode=keep message=keep nap", rt.ctx);
-	await rt.settleAfterRun(); // idle → counting, so the bar reads ⏱1s
+	const counting = rt.settleAfterRun(); // the boundary holds mid-countdown; the bar reads ⏱1s
+	await vi.advanceTimersByTimeAsync(300);
 	expect(rt.statusBars.get("watchdog")).toContain("⏱1s");
 
 	// the AI calls watchdog_decide while idle → soft stop = nap, not a full stop
 	await rt.tools.get("watchdog_decide").execute("t12", { decision: "done" }, undefined, undefined, rt.ctx);
 	expect(rt.statusBars.get("watchdog")).toContain("⏱⏸");
 
-	// the user comes back: the nap ends and the bar counts down again
+	// the user comes back: the nap ends and the bar counts down again on the next boundary
 	await rt.emit("input", { text: "new task", source: "interactive" });
-	expect(rt.statusBars.get("watchdog")).toContain("⏱1s");
+	await counting; // the answer already paused us; the nap takes over the status line
+	await rt.settleAfterRun();
 	await rt.commands.get("watchdog").handler("stop", rt.ctx);
 });
 
 it("keep mode: an input from an extension does not resume", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 mode=keep message=keep test2", rt.ctx);
-	await vi.advanceTimersByTimeAsync(1100);
+	await rt.settleAfterRun(); // run + countdown → check opens
 	await rt.tools.get("watchdog_decide").execute("t10b", { decision: "done" }, undefined, undefined, rt.ctx); // pause
 	await rt.settleAfterRun();
 
@@ -112,7 +113,7 @@ it("PI_WATCHDOG mode=keep: auto-starts in keep mode, a new message resumes after
 	await rt.emit("session_start", { reason: "startup" });
 	expect(rt.notifications.some((n) => n.msg.includes("keep mode") && n.msg.includes("monitoring started"))).toBe(true);
 
-	await vi.advanceTimersByTimeAsync(1300); // decision turn
+	await rt.settleAfterRun(); // run + countdown → decision turn
 	expect(nudgeMessages(rt)).toHaveLength(1);
 
 	const r = await rt.tools.get("watchdog_decide").execute("t11", { decision: "done" }, undefined, undefined, rt.ctx); // inside the decision window → pause
@@ -121,9 +122,8 @@ it("PI_WATCHDOG mode=keep: auto-starts in keep mode, a new message resumes after
 	await rt.emit("input", { text: "continue new task", source: "interactive" });
 	expect(rt.notifications.some((n) => n.msg.includes("resumed"))).toBe(true);
 	await rt.settleAfterRun(); // settle the decision turn that the pause interrupted → launches the work turn (in-band continue)
-	// The continuation run finishes and settles: this is the settle that re-arms the countdown.
+	// The continuation run finishes and settles: its boundary counts down and nudges again.
 	await rt.settleAfterRun({ role: "assistant", content: [{ type: "text", text: "working" }], stopReason: "stop" });
-	await vi.advanceTimersByTimeAsync(2300); // ticker restarts the countdown (≤1s) + 1s timeout
 	expect(nudgeMessages(rt).length).toBeGreaterThanOrEqual(2);
 
 	await rt.commands.get("watchdog").handler("stop", rt.ctx);

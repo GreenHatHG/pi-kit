@@ -26,13 +26,16 @@ it("ESC mid-run → no nudge this idle spell, status bar shows the stop", async 
 	rt.pi.events.on("watchdog:state", (s: unknown) => states.push(s));
 
 	await rt.commands.get("watchdog").handler("timeout=1 message=ESC test", rt.ctx);
-	await rt.settleAfterRun(); // one clean run → would normally start the countdown
+	await rt.settleAfterRun(); // one clean run → its boundary counts down and nudges once
 
 	await abortRunningTurn(rt);
 	expect(states.at(-1)).toMatchObject({ running: true, interrupted: true });
 
-	await vi.advanceTimersByTimeAsync(3000); // far past the timeout, still no nudge
-	expect(nudgeMessages(rt)).toHaveLength(0);
+	// ESC stopped the last run: no further boundary acts, so no more nudges this idle spell.
+	await rt.emit("agent_start");
+	await rt.settleAbortedTurn();
+	await rt.settleAbortedTurn();
+	expect(nudgeMessages(rt)).toHaveLength(1); // the pre-ESC nudge only, nothing new
 	expect(rt.statusBars.get("watchdog")).toContain("⏹"); // status bar no longer lies with "AI running"
 
 	rt.notifications.length = 0;
@@ -45,18 +48,20 @@ it("ESC mid-run → no nudge this idle spell, status bar shows the stop", async 
 it("after an ESC stop, the next user message and finished run bring back counting and nudges", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=ESC resume", rt.ctx);
-	await rt.settleAfterRun();
+	await rt.settleAfterRun(); // run + countdown → nudge 1
 	await abortRunningTurn(rt);
 
-	await vi.advanceTimersByTimeAsync(3000);
-	expect(nudgeMessages(rt)).toHaveLength(0); // no nudge while stopped
+	// ESC stopped the run: the interrupted flag suppresses the next boundary's countdown entirely.
+	await rt.emit("agent_start");
+	await rt.settleAbortedTurn();
+	await rt.settleAbortedTurn();
+	expect(nudgeMessages(rt)).toHaveLength(1); // no nudge while interrupted
 
 	await rt.emit("input", { text: "continue", source: "interactive" }); // real user message → clears the stop flag
 	rt.state.idle = false;
 	await rt.emit("agent_start");
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100);
-	expect(nudgeMessages(rt)).toHaveLength(1); // nudges resume: decision turn first
+	await rt.settleAfterRun(); // run + in-boundary countdown
+	expect(nudgeMessages(rt)).toHaveLength(2); // nudges resume: decision turn first
 	await rt.settleAfterRun(); // decision turn ends → continue message
 	expect(rt.sentMessages.at(-1)).toBe(nudge("ESC resume"));
 
@@ -67,18 +72,18 @@ it("after an ESC stop, the next user message and finished run bring back countin
 it("keep mode: an ESC stop still works, and monitoring can still go on", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 mode=keep message=KEEP test", rt.ctx);
-	await rt.settleAfterRun();
+	await rt.settleAfterRun(); // run + countdown → nudge 1
 	await abortRunningTurn(rt);
 
-	await vi.advanceTimersByTimeAsync(3000);
-	expect(nudgeMessages(rt)).toHaveLength(0);
+	await rt.emit("agent_start");
+	await rt.settleAbortedTurn();
+	expect(nudgeMessages(rt)).toHaveLength(1); // no nudge while interrupted (keep mode pauses the same way)
 
 	await rt.emit("input", { text: "continue", source: "interactive" });
 	rt.state.idle = false;
 	await rt.emit("agent_start");
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100);
-	expect(nudgeMessages(rt)).toHaveLength(1); // nudges resume: decision turn first
+	await rt.settleAfterRun(); // run + in-boundary countdown
+	expect(nudgeMessages(rt)).toHaveLength(2); // nudges resume: decision turn first
 	await rt.settleAfterRun(); // decision turn ends → continue message
 	expect(rt.sentMessages.at(-1)).toBe(nudge("KEEP test"));
 
@@ -89,24 +94,23 @@ it("keep mode: an ESC stop still works, and monitoring can still go on", async (
 it("a run from another extension does not count as the user coming back; only a real user message clears the stop", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=extension source", rt.ctx);
-	await rt.settleAfterRun();
+	await rt.settleAfterRun(); // run + countdown → nudge 1
 	await abortRunningTurn(rt);
 
-	// a message from another extension (source=extension) starts a run: not the user coming back
+	// a message from another extension (source=extension) starts a run: not the user coming back, so
+	// the interrupted flag stands and that run's boundary nudges nothing.
 	await rt.emit("input", { text: "extension inject", source: "extension" });
 	rt.state.idle = false;
 	await rt.emit("agent_start");
 	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(3000);
-	expect(nudgeMessages(rt)).toHaveLength(0);
+	expect(nudgeMessages(rt)).toHaveLength(1);
 
 	// only a real user message clears the stopped state
 	await rt.emit("input", { text: "taking over", source: "interactive" });
 	rt.state.idle = false;
 	await rt.emit("agent_start");
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100);
-	expect(nudgeMessages(rt)).toHaveLength(1); // nudges resume: decision turn first
+	await rt.settleAfterRun(); // run + in-boundary countdown
+	expect(nudgeMessages(rt)).toHaveLength(2); // nudges resume: decision turn first
 	await rt.settleAfterRun(); // decision turn ends → continue message
 	expect(rt.sentMessages.at(-1)).toBe(nudge("extension source"));
 

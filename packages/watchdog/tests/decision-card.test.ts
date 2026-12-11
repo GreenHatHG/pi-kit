@@ -61,8 +61,7 @@ const cardView = (rt: { entryRenderers: Map<string, any> }, data: DecisionCardDa
 it("outcome continue drops one card with the note the AI passed to watchdog_decide", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 
 	// The check hint is the visible nudge message; the result entry is a history record.
 	expect(nudgeMessages(rt)[0]?.display).toBe(true);
@@ -95,8 +94,7 @@ it("outcome continue drops one card with the note the AI passed to watchdog_deci
 it("when the AI stops the card says so and keeps the note; a wait gets its own label", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 
 	await rt.tools.get("watchdog_decide").execute("t1", { decision: "done" }, undefined, undefined, rt.ctx);
 	// Nothing is saved yet: the turn may still say a closing line, and history holds one entry per exchange.
@@ -124,8 +122,7 @@ it("when the AI stops the card says so and keeps the note; a wait gets its own l
 it("when the user takes over the card says superseded, not stop", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 
 	rt.state.pendingMessages = 1; // the user queued one message
 	await rt.settleAfterRun();
@@ -138,8 +135,7 @@ it("when the user takes over the card says superseded, not stop", async () => {
 it("the card truncates a note that ignores the one-line instruction", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100);
+	await rt.settleAfterRun(); // run + in-boundary countdown
 
 	const long = "x".repeat(400);
 	await rt.settleAfterRun({
@@ -301,11 +297,13 @@ it("three silent checks in a row warn the user, and any real answer resets the s
 	await rt.commands.get("watchdog").handler("timeout=1 max=5 message=silent", rt.ctx);
 	await rt.settleAfterRun();
 
-	// Three checks in a row answered with nothing at all.
+	// Three checks in a row answered with nothing at all. v3.1 cadence: an empty close leaves NO
+	// countdown running, so each next check needs one more settled run. Check 1 is already open
+	// (the initial settle's countdown); each pair below closes it empty and opens the next check.
 	for (let i = 1; i <= 3; i += 1) {
-		await vi.advanceTimersByTimeAsync(1100); // check i opens
-		await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
+		await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" }); // closes check i (empty)
 		expect(cards(rt)).toHaveLength(i);
+		await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" }); // run + countdown → check i+1
 	}
 	expect(rt.notifications.some((n) => n.msg.includes("3 checks in a row"))).toBe(true);
 
@@ -313,14 +311,14 @@ it("three silent checks in a row warn the user, and any real answer resets the s
 	expect(cards(rt).map((c) => c.emptyStreak)).toEqual([1, 2, 3]);
 
 	// A mistake is not silence: the check prompt changes for it, so the streak starts over.
-	await vi.advanceTimersByTimeAsync(1100); // check 4 opens
+	// (Check 4 is already open from the loop above; its turn reaches for a tool instead of answering.)
 	await rt.emitToolCall({ toolName: "bash", toolCallId: "c1", input: {} });
-	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" }); // closes check 4
 	expect(cards(rt)[3]).toMatchObject({ outcome: "empty" });
 	expect(cards(rt)[3].emptyStreak).toBeUndefined();
 
-	// A real answer clears the streak too.
-	await vi.advanceTimersByTimeAsync(1100); // check 5 opens
+	// A real answer clears the streak too: one run re-arms (check 5 opens), the next settles it.
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
 	await rt.settleAfterRun();
 	expect(cards(rt)[4].outcome).toBe("continue");
 	await rt.commands.get("watchdog").handler("stop", rt.ctx);
@@ -378,8 +376,7 @@ it("clicking a card expands it, and the open state survives a rebuilt component"
 it("a keep-mode stop still records the paused state in history", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 mode=keep", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100);
+	await rt.settleAfterRun(); // run + in-boundary countdown
 	await rt.tools.get("watchdog_decide").execute("t1", { decision: "done" }, undefined, undefined, rt.ctx);
 	await rt.settleAfterRun();
 
@@ -390,8 +387,7 @@ it("a keep-mode stop still records the paused state in history", async () => {
 it("a once-mode stop card has no paused state", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100);
+	await rt.settleAfterRun(); // run + in-boundary countdown
 	await rt.tools.get("watchdog_decide").execute("t1", { decision: "done" }, undefined, undefined, rt.ctx);
 	await rt.settleAfterRun();
 

@@ -35,14 +35,14 @@ it("every session in the same process gets watchdog_decide registered", async ()
 	expect(watchdog).toBeTypeOf("function"); // the module really was reused, not re-imported
 });
 
-it("a tick on a ctx from a replaced session stops the watchdog instead of killing pi", async () => {
+it("a boundary on a ctx from a replaced session stops the watchdog instead of killing pi", async () => {
 	const rt = await setup();
 	const states: any[] = [];
 	rt.pi.events.on("watchdog:state", (s: unknown) => states.push(s));
-	await rt.commands.get("watchdog").handler("timeout=60", rt.ctx);
+	await rt.commands.get("watchdog").handler("timeout=1", rt.ctx);
 
-	// Replacement invalidates the old ctx; if our shutdown hook never reached the ticker, it keeps the dead
-	// ctx and an uncaught throw from the next paint takes the whole pi process down.
+	// Replacement invalidates the old ctx; the in-boundary countdown's dropStaleCtx sees the dead ctx
+	// and stops for real instead of leaving a watchdog that fires on a session that is gone.
 	Object.defineProperty(rt.ctx, "ui", {
 		configurable: true,
 		get() {
@@ -50,7 +50,7 @@ it("a tick on a ctx from a replaced session stops the watchdog instead of killin
 		},
 	});
 
-	expect(() => vi.advanceTimersByTime(3000)).not.toThrow();
+	await expect(rt.settleAfterRun()).resolves.toBeUndefined(); // no uncaught throw kills pi
 	rt.pi.events.emit("watchdog:state:query");
 	expect(states.at(-1)).toMatchObject({ running: false, countdownArmed: false });
 });

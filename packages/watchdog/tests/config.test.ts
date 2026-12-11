@@ -34,8 +34,7 @@ it("strict key=value: bare token / unknown key / bad value / bad mode are all re
 it("a valid timeout/max/message combo takes effect and nudges as set", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=2 message=parse test", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 	await rt.settleAfterRun(); // decision turn ends → continue message
 	expect(rt.sentMessages.at(-1)).toBe(nudge("parse test"));
 	await rt.settleAfterRun();
@@ -46,8 +45,7 @@ it("a valid timeout/max/message combo takes effect and nudges as set", async () 
 it("message= with spaces joins all the tokens into one text", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=continue next step", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 	await rt.settleAfterRun(); // decision turn ends → continue message
 	expect(rt.sentMessages.at(-1)).toBe(nudge("continue next step"));
 	await rt.settleAfterRun();

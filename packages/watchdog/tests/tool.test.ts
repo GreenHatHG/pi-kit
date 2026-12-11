@@ -18,8 +18,7 @@ afterEach(() => {
 it("the AI calls watchdog_decide (once mode) → fully stop, and the tool stays registered", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 message=tool test", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // decision turn
+	await rt.settleAfterRun(); // run + in-boundary countdown → decision turn
 	expect(nudgeMessages(rt)).toHaveLength(1);
 
 	// the AI calls watchdog_decide during the decision turn: the outcome is stop

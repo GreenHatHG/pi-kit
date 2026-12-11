@@ -28,18 +28,18 @@ async function failDecisionTurn(rt: Awaited<ReturnType<typeof setup>>, errorMess
 it("a decision turn killed by a provider error is retried by the next countdown, not on the spot", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=retry test", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // check 1
+	await rt.settleAfterRun(); // run + in-boundary countdown → check 1
 	expect(nudgeMessages(rt)).toHaveLength(1);
 
 	await failDecisionTurn(rt);
 
-	// No immediate retry: the check failed, so the countdown starts again and the status bar counts.
+	// No immediate retry: the check failed, the session settles, and the NEXT run's boundary retries.
 	expect(nudgeMessages(rt)).toHaveLength(1);
 	expect(continuationMessages(rt)).toHaveLength(0); // a failed check never continues
-	expect(rt.statusBars.get("watchdog")).toContain("1s");
+	expect(rt.statusBars.get("watchdog")).toContain("▶"); // waiting for the next run (v3.1: no timer)
 
-	await vi.advanceTimersByTimeAsync(1100); // check 2, spending the next nudge from the max= budget
+	// The next settled run's boundary retries: check 2, spending the next nudge from the max= budget.
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
 	expect(nudgeMessages(rt)).toHaveLength(2);
 	await rt.commands.get("watchdog").handler("status", rt.ctx);
 	expect(rt.notifications.some((n) => n.msg.includes("nudged 2/3"))).toBe(true);
@@ -72,14 +72,12 @@ it("a decision turn killed by a provider error is retried by the next countdown,
 it("a failed check drops a history card carrying the provider error, and folds the whole exchange", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=1 message=fail test", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // check 1
-
+	await rt.settleAfterRun(); // run + countdown → check 1
 	await failDecisionTurn(rt, "boom: connection reset");
 
-	// The budget is already spent, so the next countdown cannot send anything: it auto-stops instead.
+	// The budget is already spent, so the next boundary cannot send anything: it auto-stops instead.
 	expect(nudgeMessages(rt)).toHaveLength(1);
-	await vi.advanceTimersByTimeAsync(1100);
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
 	expect(nudgeMessages(rt)).toHaveLength(1);
 	expect(rt.notifications.some((n) => n.msg.includes("auto-stopped"))).toBe(true);
 
@@ -100,8 +98,7 @@ it("a failed check drops a history card carrying the provider error, and folds t
 it("an empty reply is treated like a failed check: card, fold marker, countdown, no work turn", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=silent model", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // check 1
+	await rt.settleAfterRun(); // run + countdown → check 1
 
 	// The provider finished the stream with no text and no tool call at all.
 	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
@@ -114,10 +111,11 @@ it("an empty reply is treated like a failed check: card, fold marker, countdown,
 	// The run's own (empty) assistant row stays, like pi would keep it: it belongs to the run, not the exchange.
 	const folded = (await rt.emitContext(rt.currentMessages())) as any[];
 	expect(folded.filter((m: any) => m.role === "custom")).toHaveLength(0);
-	expect(rt.statusBars.get("watchdog")).toContain("1s");
+	expect(rt.statusBars.get("watchdog")).toContain("▶"); // waiting for the next run (v3.1: no timer)
 	expect(rt.statusBars.get("watchdog")).toContain("1/3");
 
-	await vi.advanceTimersByTimeAsync(1100); // check 2
+	// The next settled run's boundary retries: check 2.
+	await rt.settleAfterRun();
 	expect(nudgeMessages(rt)).toHaveLength(2);
 
 	// Two empty replies in a row still never start a work turn; they just drain the budget.
@@ -125,9 +123,12 @@ it("an empty reply is treated like a failed check: card, fold marker, countdown,
 	expect(continuationMessages(rt)).toHaveLength(0);
 	expect(cards(rt).map((c) => c.outcome)).toEqual(["empty", "empty"]);
 
-	await vi.advanceTimersByTimeAsync(1100); // check 3, the third and last allowed nudge
+	// Check 3, the third and last allowed nudge. The next boundary would spend nudge 4 over the cap:
+	// it auto-stops instead — no check 4 ever goes out.
 	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
-	await vi.advanceTimersByTimeAsync(1100); // cap hit: no check 4
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
+	expect(nudgeMessages(rt)).toHaveLength(3);
 	expect(rt.notifications.some((n) => n.msg.includes("auto-stopped"))).toBe(true);
 	expect(continuationMessages(rt)).toHaveLength(0);
 });
@@ -135,8 +136,7 @@ it("an empty reply is treated like a failed check: card, fold marker, countdown,
 it("a check turn that tries to work instead of answering counts as no answer", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=tool only", rt.ctx);
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(1100); // check 1
+	await rt.settleAfterRun(); // run + countdown → check 1
 
 	// The model reached for its tools instead of answering. The call is blocked, and a blocked call is not
 	// an answer: nothing sets the check's decision, so this is silence and the countdown starts over.

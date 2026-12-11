@@ -14,9 +14,8 @@ afterEach(() => {
 
 const startAndSettle = async (rt: Awaited<ReturnType<typeof setup>>) => {
 	await rt.commands.get("watchdog").handler("timeout=10", rt.ctx);
-	// First run: no countdown before it, so the settle is what arms the timer.
+	// v3.1: the settle boundary includes the countdown, so one settle reaches the decision check.
 	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(10_000);
 };
 
 it("an external continue answer replaces the model check and sends the message instead", async () => {
@@ -34,7 +33,8 @@ it("an external continue answer replaces the model check and sends the message i
 	const conts = continuationMessages(rt);
 	expect(conts).toHaveLength(1);
 	expect(conts[0].content).toBe("you still owe a commit");
-	expect(conts[0].options?.triggerTurn).toBe(true);
+	// v3.1: the continuation is a boundary entry draft — the continue is the RESULT, not a send option.
+	expect(conts[0].options?.triggerTurn).toBeUndefined();
 });
 
 it("an external done answer stops the watchdog without any model check", async () => {
@@ -97,9 +97,8 @@ it("the answer is one shot: the next countdown asks again", async () => {
 	await startAndSettle(rt);
 
 	// First nudge: external answer; its continuation started a work turn. That turn settles,
-	// the countdown re-arms: the second nudge asks again, nobody answers, the model check goes out.
-	await rt.settleAfterRun();
-	await vi.advanceTimersByTimeAsync(10_000);
+	// The next settled run's boundary asks again: nobody answers, the model check goes out.
+	await rt.settleAfterRun({ role: "assistant", content: [], stopReason: "stop" });
 
 	expect(calls).toBe(2);
 	expect(nudgeMessages(rt)).toHaveLength(1);
@@ -113,9 +112,8 @@ it("watchdog:stopped fires when the nudge cap is hit", async () => {
 	await rt.commands.get("watchdog").handler("timeout=10 max=2", rt.ctx);
 	await rt.settleAfterRun();
 	// Three unanswered checks burn the max=2 budget: fire 1 (nudge 1), fire 2 (nudge 2),
-	// then fire 3 spends nudge 3 over the cap and the auto-stop runs.
-	for (let i = 0; i < 3; i++) {
-		await vi.advanceTimersByTimeAsync(10_000);
+	// then the next boundary would spend nudge 3 over the cap and the auto-stop runs.
+	for (let i = 0; i < 4; i++) {
 		await rt.settleAfterRun({
 			role: "assistant",
 			content: [],

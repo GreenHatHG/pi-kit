@@ -2,6 +2,8 @@
  * Shared pi runtime mock: fakes extension registration, tools and commands, run idle state, raw key broadcasts,
  * custom message saving, and the context fold hook. Every test gets its own instance, so nothing leaks.
  */
+import { vi } from "vitest";
+
 export type Handler = (event: any, ctx: any) => Promise<any>;
 
 export function createMockRuntime() {
@@ -198,24 +200,38 @@ export function createMockRuntime() {
 	 * requested; the caller then skips agent_settled, because the run chain is still alive.
 	 */
 	let nextSettleOutcome: "completed" | "aborted" | "error" = "completed";
+	/**
+	 * Drive the awaited boundary handler like real pi's host loop: the handler may block (the watchdog's
+	 * in-boundary countdown sleeps POLL_MS at a time via setTimeout), so while awaiting we keep advancing
+	 * the fake clock — that is exactly what the real event loop does, and what lets fake-timer tests run
+	 * the countdown to completion inside one settle call. 250ms per step, capped at 5 virtual minutes.
+	 */
+	const awaitHandler = async (h: Handler, event: any) => {
+		let done = false;
+		const work = h(event, ctx).then((r: any) => {
+			done = true;
+			return r;
+		});
+		for (let i = 0; !done && i < 1200; i++) {
+			await vi.advanceTimersByTimeAsync(250);
+		}
+		return work;
+	};
 	const runBeforeSettle = async (): Promise<boolean> => {
 		let boundaryEntries: any[] = [];
 		let shouldContinue = false;
 		for (const h of handlers.get("agent_before_settle") ?? []) {
-			const result = await h(
-				{
-					type: "agent_before_settle",
-					entries: boundaryEntries,
-					continue: shouldContinue,
-					// Real pi is busy until agent_settled fires, so isIdle() reads false inside the boundary;
-					// handlers must not use it as a cancel condition.
-					context: { canContinue: true, pendingMessages: [], contextEntries: [], contextMessages: [], llmMessages: [] },
-					// Mock knob, mirroring real pi's _lastActivityOutcome: tests that need an aborted
-					// boundary call rt.setNextSettleOutcome(...) before the settle.
-					outcome: nextSettleOutcome,
-				},
-				ctx,
-			);
+			const result = await awaitHandler(h, {
+				type: "agent_before_settle",
+				entries: boundaryEntries,
+				continue: shouldContinue,
+				// Real pi is busy until agent_settled fires, so isIdle() reads false inside the boundary;
+				// handlers must not use it as a cancel condition.
+				context: { canContinue: true, pendingMessages: [], contextEntries: [], contextMessages: [], llmMessages: [] },
+				// Mock knob, mirroring real pi's _lastActivityOutcome: tests that need an aborted
+				// boundary call rt.setNextSettleOutcome(...) before the settle.
+				outcome: nextSettleOutcome,
+			});
 			if (!result) continue;
 			if (Array.isArray(result.entries)) boundaryEntries = result.entries;
 			if (result.continue !== undefined) shouldContinue = result.continue;
