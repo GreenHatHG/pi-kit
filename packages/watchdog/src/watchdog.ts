@@ -7,23 +7,20 @@ import type {
 	InputEvent,
 	MessageEndEvent,
 	SessionShutdownEvent,
-	SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
-import { onSessionStart } from "./enabler.ts";
 import { registerWatchdogCommand } from "./command.ts";
-import { continuationText } from "./constants.ts";
-import { armCountdown, resumeWatchdog, teardown } from "./countdown.ts";
+import { resumeWatchdog, teardown } from "./countdown.ts";
 import { markProactiveStop, recordProactiveStop } from "./decide-tool.ts";
-import { type DecisionCardData, registerDecisionCardRenderers } from "./decision-card.ts";
+import { registerDecisionCardRenderers } from "./decision-card.ts";
+import { onSessionStart } from "./enabler.ts";
 import { getExpandedCardIds, getExpandedHintIds } from "./expanded.ts";
 import { registerWatchdogContextFolding } from "./fold.ts";
 import { MODE_POLICY } from "./mode.ts";
-import { onAgentSettled, onToolCall } from "./policy.ts";
-import { decisionOutcome, lastAssistantText, runError, runWasAborted, settledMessages } from "./run-scan.ts";
+import { onAgentSettled, onBeforeSettle, onToolCall } from "./policy.ts";
+import { runError, runWasAborted } from "./run-scan.ts";
 import {
 	clearCountdown,
 	getDecisionWindow,
-	getEmptyStreak,
 	getPendingProactiveStop,
 	getPi,
 	isRunning,
@@ -32,7 +29,6 @@ import {
 	setActiveCtx,
 	setDecisionWindow,
 	setEmptyStreak,
-	setLastMistake,
 	setPendingProactiveStop,
 	setPi,
 	setSilentStopWarned,
@@ -40,9 +36,6 @@ import {
 	state,
 } from "./state.ts";
 import { publishState, renderStatus } from "./status.ts";
-
-/** After this many silent checks in a row, tell the user the model looks broken. */
-const EMPTY_STREAK_WARN = 3;
 
 export default function (extensionApi: ExtensionAPI) {
 	// The state carrier is process-global (see state.ts), so a factory run — a new session in pi, or a
@@ -80,6 +73,10 @@ export default function (extensionApi: ExtensionAPI) {
 	getPi().on("message_end", onMessageEnd);
 	// A run ends: remember if the user pressed ESC.
 	getPi().on("agent_end", onAgentEnd);
+	// The actionable settle boundary: close an answered "continue" check in-band (continuation entry +
+	// continue:true). Registered before the settled listeners: it owns every "continue" close, so
+	// onAgentSettled's continuation send below only fires when no boundary ran (defensive fallback).
+	getPi().on("agent_before_settle", onBeforeSettle);
 	// Run fully settled: write a proactive stop's card and fold marker, close the decision turn, re-arm.
 	getPi().on("agent_settled", onAgentSettled);
 	getPi().on("agent_settled", onProactiveStopSettled);

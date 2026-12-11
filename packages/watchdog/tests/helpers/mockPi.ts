@@ -17,6 +17,8 @@ export function createMockRuntime() {
 	const customMessages: { customType: string; content: any; display: boolean; details: any; options: any }[] = [];
 	// CustomEntry rows written by appendEntry; never go to the LLM.
 	const entries: { customType: string; data: any }[] = [];
+	// Alias: runBeforeSettle below shadows "entries" with its own accumulator.
+	const allEntries = entries;
 	// Renderers from registerEntryRenderer, used by decision-card render checks.
 	const entryRenderers = new Map<string, (entry: any, options: any, theme: any) => any>();
 	// Renderers from registerMessageRenderer, used by the nudge-hint render checks.
@@ -185,6 +187,61 @@ export function createMockRuntime() {
 	};
 
 	/**
+	 * Run the settle boundary like real pi (agent-session.ts _runBeforeSettleBoundary): handlers run in
+	 * install order, each sees the entries and continuation decided so far, a defined `continue`
+	 * overwrites, `undefined` passes through. Returned entry drafts are committed even when the
+	 * continuation is suppressed (abort backstop), mirroring pi. Returns whether a continuation was
+	 * requested; the caller then skips agent_settled, because the run chain is still alive.
+	 */
+	const runBeforeSettle = async (): Promise<boolean> => {
+		let boundaryEntries: any[] = [];
+		let shouldContinue = false;
+		for (const h of handlers.get("agent_before_settle") ?? []) {
+			const result = await h(
+				{
+					type: "agent_before_settle",
+					entries: boundaryEntries,
+					continue: shouldContinue,
+					// Real pi is busy until agent_settled fires, so isIdle() reads false inside the boundary;
+					// handlers must not use it as a cancel condition.
+					context: { canContinue: true, pendingMessages: [], contextEntries: [], contextMessages: [], llmMessages: [] },
+					outcome: "completed",
+				},
+				ctx,
+			);
+			if (!result) continue;
+			if (Array.isArray(result.entries)) boundaryEntries = result.entries;
+			if (result.continue !== undefined) shouldContinue = result.continue;
+		}
+		for (const draft of boundaryEntries) {
+			if (draft.type === "custom_message") {
+				const text = typeof draft.content === "string" ? draft.content : "";
+				customMessages.push({
+					customType: draft.customType,
+					content: draft.content,
+					display: draft.display,
+					details: draft.details,
+					options: undefined,
+				});
+				if (text) sentMessages.push(text);
+				pushMessage({
+					role: "custom",
+					customType: draft.customType,
+					content: text,
+					display: draft.display,
+					details: draft.details,
+					timestamp: Date.now(),
+				});
+			} else if (draft.type === "custom") {
+				entrySeq += 1;
+				sessionEntries.push({ type: "custom", id: `c${entrySeq}`, customType: draft.customType, data: draft.data });
+				allEntries.push({ customType: draft.customType, data: draft.data });
+			}
+		}
+		return shouldContinue;
+	};
+
+	/**
 	 * Simulate a finished run: go idle and fire agent_settled, so the watchdog counts down again.
 	 * Pass the assistant message the run produced when a test needs a specific answer (a watchdog_decide
 	 * call, some other tool call, text, or nothing at all). The default answers the check with
@@ -210,9 +267,15 @@ export function createMockRuntime() {
 		await emitMessageEnd(assistant);
 		await runToolBatch(assistant);
 		await emit("agent_end", { messages: [assistant] });
-		idle = true;
-		// Like real pi, the settled event carries the run's messages, so a mistake scan can read the run.
-		await emit("agent_settled", { messages: [assistant] });
+		// Real pi runs the settle boundary after the run ends and before settling; isIdle() still reads
+		// false there. A requested continuation starts the next run, so the session stays busy (idle stays
+		// false) and agent_settled never fires.
+		const continued = await runBeforeSettle();
+		idle = !continued;
+		if (!continued) {
+			// Like real pi, the settled event carries the run's messages, so a mistake scan can read the run.
+			await emit("agent_settled", { messages: [assistant], aborted: false });
+		}
 	};
 
 	/**
@@ -264,6 +327,7 @@ export function createMockRuntime() {
 		ctx,
 		makeCtx,
 		emit,
+		runBeforeSettle,
 		emitContext,
 		emitToolCall,
 		emitMessageEnd,

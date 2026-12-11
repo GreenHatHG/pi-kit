@@ -120,8 +120,9 @@ it("PI_WATCHDOG mode=keep: auto-starts in keep mode, a new message resumes after
 
 	await rt.emit("input", { text: "continue new task", source: "interactive" });
 	expect(rt.notifications.some((n) => n.msg.includes("resumed"))).toBe(true);
-	await rt.settleAfterRun(); // settle the decision turn that the pause interrupted → launches the work turn
-	rt.state.idle = true; // the work turn pi queued (the continuation) runs and finishes
+	await rt.settleAfterRun(); // settle the decision turn that the pause interrupted → launches the work turn (in-band continue)
+	// The continuation run finishes and settles: this is the settle that re-arms the countdown.
+	await rt.settleAfterRun({ role: "assistant", content: [{ type: "text", text: "working" }], stopReason: "stop" });
 	await vi.advanceTimersByTimeAsync(2300); // ticker restarts the countdown (≤1s) + 1s timeout
 	expect(nudgeMessages(rt).length).toBeGreaterThanOrEqual(2);
 

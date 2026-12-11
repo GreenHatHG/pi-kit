@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import type {
+	AgentBeforeSettleEvent,
+	AgentBeforeSettleEventResult,
 	AgentSettledEvent,
 	AgentToolResult,
 	ExtensionContext,
@@ -8,12 +10,6 @@ import type {
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import {
-	BAD_DECISION_NOTE,
-	type Decision,
-	type ExternalCheckAnswer,
-	type ExternalCheckEvent,
-	type StopDecision,
-	WATCHDOG_CHECK_EVENT,
 	CONTINUATION_MESSAGE_TYPE,
 	continuationText,
 	DECISION_CONTINUE,
@@ -21,35 +17,34 @@ import {
 	DECISION_ENTRY_TYPE,
 	DECISION_WAIT_USER,
 	EMPTY_REPLY_NOTE,
+	type ExternalCheckAnswer,
+	type ExternalCheckEvent,
 	FOLD_MESSAGE_TYPE,
-	TOOL_NAME,
 	STOP_MESSAGE_TYPE,
+	type StopDecision,
+	TOOL_NAME,
+	WATCHDOG_CHECK_EVENT,
 } from "./constants.ts";
 import { armCountdown, teardown } from "./countdown.ts";
-import { type DecisionCardData } from "./decision-card.ts";
-import { MODE_POLICY } from "./mode.ts";
-import { decisionOutcome, lastAssistantText, settledMessages, turnCarriesText } from "./run-scan.ts";
+import type { DecisionCardData } from "./decision-card.ts";
+import { decisionOutcome, lastAssistantText, settledMessages } from "./run-scan.ts";
 import {
-	clearCountdown,
 	createExchangeId,
 	getDecisionWindow,
 	getEmptyStreak,
-	getPendingProactiveStop,
 	getPi,
+	hasOnStopFired,
 	isRunning,
-	isSilentStopWarned,
 	isSuspended,
 	type PendingProactiveStop,
+	setActiveCtx,
 	setDecisionWindow,
 	setEmptyStreak,
 	setLastMistake,
 	setOnStopFired,
 	setPendingProactiveStop,
-	stopWithoutCtx,
-	setActiveCtx,
-	setSilentStopWarned,
-	hasOnStopFired,
 	state,
+	stopWithoutCtx,
 } from "./state.ts";
 import { publishState, publishStopped, renderStatus } from "./status.ts";
 import { isRecord } from "./utils.ts";
@@ -188,6 +183,63 @@ export async function onAgentSettled(_event: AgentSettledEvent, ctx: ExtensionCo
 	armCountdown(ctx); // Queued turns and failed/empty checks are done, so count down again.
 }
 
+/**
+ * Close an answered "continue" check at the settle boundary instead of a follow-up send from agent_settled.
+ *
+ * The boundary is pi's actionable done-gate: appending the continuation as an entry draft and returning
+ * `continue: true` starts the work turn in-band, so the continuation can never be dropped by a
+ * fire-and-forget send and never races the settle. Every other outcome (stop, superseded, failed, empty)
+ * still closes in onAgentSettled exactly as before — returning nothing here passes the decision through.
+ *
+ * The superseded test cannot read ctx.isIdle() here: the run is still active for the whole boundary
+ * dispatch (the session only goes idle when agent_settled fires), so the ESC/interjection signals that
+ * used to ride on idle state are read from the run outcome and the window flags instead.
+ */
+export function onBeforeSettle(
+	event: AgentBeforeSettleEvent,
+	ctx: ExtensionContext,
+): AgentBeforeSettleEventResult | undefined {
+	const window = getDecisionWindow();
+	if (window === null || !isRunning()) return undefined;
+	const superseded =
+		event.outcome === "aborted" ||
+		ctx.hasPendingMessages() ||
+		window.userInterjected === true ||
+		window.aborted === true;
+	if (decisionOutcome(window, superseded) !== "continue") return undefined;
+	// Close the window before composing the result, so consumers gating tools off the state broadcast
+	// (verification gate × "done") see the check turn close, and onAgentSettled has nothing left to close.
+	setDecisionWindow(null);
+	publishState();
+	setEmptyStreak(0); // an answered check is the opposite of a silent one
+	// History record only; same card fields onAgentSettled used to write for this outcome.
+	getPi().appendEntry<DecisionCardData>(DECISION_ENTRY_TYPE, {
+		exchangeId: window.exchangeId,
+		outcome: "continue",
+		reply: window.note,
+		decision: undefined,
+		nudgeCount: state.nudgeCount,
+		maxNudges: state.maxNudges,
+		ts: Date.now(),
+	});
+	// The continuation is both the fold's end marker and the only kept message from the whole exchange.
+	// Entry-append is what makes the continuation runnable: after the model's answer the context ends on
+	// an assistant message, so a bare { continue: true } would fail canContinue and silently do nothing.
+	return {
+		entries: [
+			...event.entries,
+			{
+				type: "custom_message",
+				customType: CONTINUATION_MESSAGE_TYPE,
+				content: continuationText(state.message || undefined),
+				display: true,
+				details: { exchangeId: window.exchangeId },
+			},
+		],
+		continue: true,
+	};
+}
+
 // ---------- external-check contract (moved from check.ts) ----------
 
 /**
@@ -278,7 +330,6 @@ export function markProactiveStop(stop: PendingProactiveStop) {
 		{ triggerTurn: false },
 	);
 }
-
 
 /**
  * The "stop" half of the tool, shared by a check answer and a proactive stop: soft-stop, remember what it

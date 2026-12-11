@@ -65,7 +65,9 @@ pi-kit/
   - Resulting layout: `watchdog.ts` = lifecycle wiring (194 lines) · `policy.ts` = decision turns + external contracts (349) · `enabler.ts` = human on/off (46) · core timer stays in `countdown.ts` / `state.ts` / `check.ts`
 
 ### Batch 3 — watchdog v3.1 rewire (in-boundary countdown; current batch)
-- [ ] prerequisite: upgrade pi 0.85.x → ≥0.87.1 (`agent_before_settle` does not exist on 0.85.x)
+- [x] prerequisite: pi upgraded — `pi --version` = 1.9.0, `agent_before_settle` verified in dist types (2026-12-05)
+- [x] 3-0: test runtime teaches real pi's boundary cadence (mockPi `runBeforeSettle`: entries committed, defined `continue` overrides, continued runs skip `agent_settled` and stay busy; `settleAfterRun` runs the boundary between `agent_end` and `agent_settled`)
+- [x] 3a: answered-"continue" close moves from `agent_settled` to the new `agent_before_settle` handler (`policy.ts onBeforeSettle`): continuation sent in-band as an entry draft (`pi-watchdog:continuation` + `continue: true`), card written, window closed + state published before returning. Superseded test reads `event.outcome === "aborted"` / pending-messages / window flags — NOT `ctx.isIdle()`, which stays false through the whole boundary dispatch. 153/153 tests pass
 - [ ] nudge path → `agent_before_settle` handler owning the countdown in-band (poll loop: Esc / editor-text / activity checks, MAX_HOLD bound, empty-streak warn, maxNudges cap → `continue: false`), nudge entry `{ type: "custom_message", customType: DECISION_MESSAGE_TYPE, details: { exchangeId } }` + `continue: true`
 - [ ] delete: `sendMessage({ triggerTurn: true })` nudge in `sendDecision`, `agent_settled` re-arm (`waitingForIdle`), revival-send plan; `agent_settled` keeps only proactive-stop bookkeeping
 - [ ] keep unchanged: decision turns (`tool_call` gate), folding, decision cards, proactive-stop cards, tmux `PI_WATCHDOG_ON_STOP`, `/watchdog on` enabler
