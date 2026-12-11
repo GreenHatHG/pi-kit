@@ -195,8 +195,7 @@ it("a decision turn that errored and then recovered inside pi still continues no
 		.get("watchdog_decide")
 		.execute("wc3", { decision: "continue", note: "answered after retry" }, undefined, undefined, rt.ctx);
 	await rt.emit("agent_end", { messages: [answered] });
-	rt.state.idle = true;
-	await rt.emit("agent_settled");
+	await rt.runBeforeSettle(); // v3.1: the continuation starts in-band at the settle boundary
 
 	expect(nudgeMessages(rt)).toHaveLength(1); // no watchdog retry needed
 	expect(continuationMessages(rt)).toHaveLength(1);

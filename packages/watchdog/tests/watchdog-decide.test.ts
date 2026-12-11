@@ -50,6 +50,29 @@ it("a 'continue' answer ends its turn with terminate, so nothing looks like a us
 	await rt.commands.get("watchdog").handler("stop", rt.ctx);
 });
 
+it("an aborted boundary run supersedes a continue answer: superseded card + fold marker, no continuation", async () => {
+	// Regression: outcome must be computed BEFORE the close-out writes drafts. The first 3b-1 draft
+	// closed the window first and re-derived superseded afterwards, so an aborted boundary recorded a
+	// clean "continue" card with no fold marker and reset the empty streak.
+	const rt = await setup();
+	await rt.commands.get("watchdog").handler("timeout=1 max=2 message=abort boundary", rt.ctx);
+	await rt.settleAfterRun();
+	await vi.advanceTimersByTimeAsync(1100); // check turn opens
+
+	await rt.setNextSettleOutcome("aborted"); // ESC landed while the run was finishing
+	await rt.settleAfterRun(decideCall("continue"));
+
+	const card = cards(rt).at(-1);
+	expect(card).toMatchObject({ outcome: "superseded" });
+	expect(continuationMessages(rt)).toHaveLength(0); // no work turn on top of a user abort
+	// The terminal marker MUST exist, or the "keep until a marker" rule makes the decision prompt stick forever.
+	expect(rt.customMessages.some((m) => m.customType === FOLD_MESSAGE_TYPE && m.details.outcome === "superseded")).toBe(
+		true,
+	);
+
+	await rt.commands.get("watchdog").handler("stop", rt.ctx);
+});
+
 it("a text-only check is a mistake too: card names it, the next check carries the note, the text row stays", async () => {
 	const rt = await setup();
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=text only", rt.ctx);
@@ -271,13 +294,12 @@ it("a 'continue' answer starts the work turn without any abort machinery", async
 	await vi.advanceTimersByTimeAsync(1100); // check 1
 
 	// The whole answer is one terminating result: no abort, no synthesized "request ended" row, and the
-	// continuation still fires in agent_settled.
+	// continuation fires in-band at the settle boundary (v3.1).
 	const answer = decideCall("continue", "still going", "wc-clean");
 	await rt.emitMessageEnd(answer);
 	expect(await rt.runToolBatch(answer)).toBe(true);
 	await rt.emit("agent_end", { messages: [answer] });
-	rt.state.idle = true;
-	await rt.emit("agent_settled");
+	await rt.runBeforeSettle();
 
 	expect(cards(rt).at(-1)).toMatchObject({ outcome: "continue", reply: "still going" });
 	expect(continuationMessages(rt)).toHaveLength(1);
@@ -326,8 +348,7 @@ it("a blocked tool in the same batch does not cost an extra model call", async (
 	await rt.emitMessageEnd(mixed);
 	expect(await rt.runToolBatch(mixed)).toBe(true);
 	await rt.emit("agent_end", { messages: [mixed] });
-	rt.state.idle = true;
-	await rt.emit("agent_settled");
+	await rt.runBeforeSettle();
 
 	expect(cards(rt).at(-1)).toMatchObject({ outcome: "continue", reply: "mixed" });
 	expect(continuationMessages(rt)).toHaveLength(1);

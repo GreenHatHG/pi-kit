@@ -181,7 +181,11 @@ export function createMockRuntime() {
 	/** AgentMessage list for the current branch; custom messages show up as role:"custom". */
 	const currentMessages = () => sessionEntries.map((e: any) => e?.message).filter((m: any) => m !== undefined);
 
-	/** Simulate a key press (picking a command, history, ...); any key counts. */
+	/** Make the next settle boundary report this run outcome (real pi passes _lastActivityOutcome through). */
+	const setNextSettleOutcome = (outcome: "completed" | "aborted" | "error") => {
+		nextSettleOutcome = outcome;
+	};
+
 	const pressKey = () => {
 		for (const l of inputListeners) l("x");
 	};
@@ -193,6 +197,7 @@ export function createMockRuntime() {
 	 * continuation is suppressed (abort backstop), mirroring pi. Returns whether a continuation was
 	 * requested; the caller then skips agent_settled, because the run chain is still alive.
 	 */
+	let nextSettleOutcome: "completed" | "aborted" | "error" = "completed";
 	const runBeforeSettle = async (): Promise<boolean> => {
 		let boundaryEntries: any[] = [];
 		let shouldContinue = false;
@@ -205,7 +210,9 @@ export function createMockRuntime() {
 					// Real pi is busy until agent_settled fires, so isIdle() reads false inside the boundary;
 					// handlers must not use it as a cancel condition.
 					context: { canContinue: true, pendingMessages: [], contextEntries: [], contextMessages: [], llmMessages: [] },
-					outcome: "completed",
+					// Mock knob, mirroring real pi's _lastActivityOutcome: tests that need an aborted
+					// boundary call rt.setNextSettleOutcome(...) before the settle.
+					outcome: nextSettleOutcome,
 				},
 				ctx,
 			);
@@ -213,6 +220,7 @@ export function createMockRuntime() {
 			if (Array.isArray(result.entries)) boundaryEntries = result.entries;
 			if (result.continue !== undefined) shouldContinue = result.continue;
 		}
+		nextSettleOutcome = "completed"; // one-shot knob: never leaks into a later boundary
 		for (const draft of boundaryEntries) {
 			if (draft.type === "custom_message") {
 				const text = typeof draft.content === "string" ? draft.content : "";
@@ -328,6 +336,7 @@ export function createMockRuntime() {
 		makeCtx,
 		emit,
 		runBeforeSettle,
+		setNextSettleOutcome,
 		emitContext,
 		emitToolCall,
 		emitMessageEnd,

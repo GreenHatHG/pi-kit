@@ -108,6 +108,27 @@ export function turnCarriesText(toolCallId: string, ctx: { sessionManager: { get
 	}
 }
 
+/**
+ * The run's last assistant text, read off the session branch instead of an event payload. The settle
+ * boundary carries no run messages, so the text-only-answer mistake scan reads the branch: the run that
+ * just ended is the branch tip, so the newest assistant row IS this turn's.
+ */
+export function lastAssistantTextFromBranch(ctx: { sessionManager: { getBranch(): unknown[] } }): string | undefined {
+	try {
+		const branch = ctx.sessionManager.getBranch();
+		for (let i = branch.length - 1; i >= 0; i -= 1) {
+			const entry = branch[i] as { type?: unknown; message?: unknown } | undefined;
+			if (entry?.type !== "message") continue;
+			const msg = entry.message as { role?: unknown } | undefined;
+			if (!isRecord(msg) || msg.role !== "assistant") continue;
+			return lastAssistantText([msg]);
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
+}
+
 /** Does the session already have messages? Tells a brand-new session apart. */
 export function hasMessages(ctx: { sessionManager: { getBranch(): { type?: unknown }[] } }): boolean {
 	try {

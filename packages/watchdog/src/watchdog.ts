@@ -73,9 +73,10 @@ export default function (extensionApi: ExtensionAPI) {
 	getPi().on("message_end", onMessageEnd);
 	// A run ends: remember if the user pressed ESC.
 	getPi().on("agent_end", onAgentEnd);
-	// The actionable settle boundary: close an answered "continue" check in-band (continuation entry +
-	// continue:true). Registered before the settled listeners: it owns every "continue" close, so
-	// onAgentSettled's continuation send below only fires when no boundary ran (defensive fallback).
+	// The actionable settle boundary: the PRIMARY closer for every decision-window outcome (v3.1). A
+	// "continue" answer becomes the in-band continuation (entry draft + continue:true); every other
+	// outcome closes here too, as fold-marker + card drafts. Registered before the settled listeners:
+	// onAgentSettled only closes what the boundary never saw (aborted runs) and re-arms the countdown.
 	getPi().on("agent_before_settle", onBeforeSettle);
 	// Run fully settled: write a proactive stop's card and fold marker, close the decision turn, re-arm.
 	getPi().on("agent_settled", onAgentSettled);

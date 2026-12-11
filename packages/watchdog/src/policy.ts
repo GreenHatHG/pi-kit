@@ -5,6 +5,8 @@ import type {
 	AgentBeforeSettleEventResult,
 	AgentSettledEvent,
 	AgentToolResult,
+	CustomEntryDraft,
+	CustomMessageEntryDraft,
 	ExtensionContext,
 	ToolCallEvent,
 	ToolCallEventResult,
@@ -27,7 +29,7 @@ import {
 } from "./constants.ts";
 import { armCountdown, teardown } from "./countdown.ts";
 import type { DecisionCardData } from "./decision-card.ts";
-import { decisionOutcome, lastAssistantText, settledMessages } from "./run-scan.ts";
+import { decisionOutcome, lastAssistantTextFromBranch } from "./run-scan.ts";
 import {
 	createExchangeId,
 	getDecisionWindow,
@@ -80,103 +82,32 @@ export function onToolCall(event: ToolCallEvent): ToolCallEventResult | undefine
 }
 
 /**
- * Close the decision turn, then re-arm. A stop answer already set running=false; a continue answer only
- * ended its turn, so the continuation below is what starts the real work.
+ * Close the decision turn at the settle boundary (v3.1): the boundary is the primary closer for every
+ * outcome. An answered "continue" becomes the in-band continuation (entry draft + `continue: true`); a
+ * stop, superseded, failed or empty check closes with its fold marker and history card as entry drafts.
+ * onAgentSettled stays only as the fallback closer for runs that never reach the boundary (real pi skips
+ * it when a run was aborted) plus the countdown re-arm.
  *
  * The turn was cut short by pi, not by us: the tool result carries `terminate: true`, so pi skips the
  * follow-up model call and no abort is fired. Nothing here has to clean up after a phantom row.
  */
 export async function onAgentSettled(_event: AgentSettledEvent, ctx: ExtensionContext) {
 	const window = getDecisionWindow();
-	setDecisionWindow(null);
-	// The window is gone either way: publish before any return, so consumers gating tools off the
-	// state broadcast (verification gate × "done") see the check turn close.
-	publishState();
 	if (window !== null) {
-		// A decision turn is void (superseded) when the user jumped in, the turn isn't idle, or ESC hit.
-		// We must still drop a terminal marker, or the "keep until a marker" rule makes the decision prompt stick forever.
-		const superseded =
-			!ctx.isIdle() || ctx.hasPendingMessages() || window.userInterjected === true || window.aborted === true;
-		const outcome = decisionOutcome(window, superseded);
-		// A check answered with text but no tool call is a mistake too: the model wrote its delivery into a
-		// channel the watchdog ignores, so the answer never counted. Recorded here from the run's last
-		// assistant message (the same scan runError uses), because no tool_call hook fires for prose.
-		if (
-			outcome === "empty" &&
-			window.mistake === undefined &&
-			lastAssistantText(settledMessages(_event)) !== undefined
-		) {
-			window.mistake = `answered with text instead of calling ${TOOL_NAME} — text is not an answer`;
-		}
-		// A mistake (wrong tool, text-only answer) rides into the next check's prompt, so the model sees what
-		// it did wrong; kept only for an empty check, or the note would outlive the exchange it explains —
-		// an answered check folds whole, so its evidence is gone and the note would dangle without a referent.
-		if (outcome === "empty" && window.mistake !== undefined) setLastMistake(window.mistake);
-		// A check that never answered (provider error, or an empty reply) is retried by the next
-		// countdown, not on the spot: the timer re-arms and that check spends the next nudge from the
-		// same max= budget (sendDecision caps and auto-stops).
-		const rearm = isRunning() && (outcome === "failed" || outcome === "empty");
-		if (outcome === "stop" || outcome === "superseded" || rearm) {
-			getPi().sendMessage(
-				{
-					customType: FOLD_MESSAGE_TYPE,
-					content: "",
-					display: false,
-					details: {
-						exchangeId: window.exchangeId,
-						outcome,
-						// The mistake rides on the fold marker: folding reads it to keep the assistant row that
-						// carries the evidence, so the next check's mistake note has its proof in view.
-						...(outcome === "empty" && window.mistake !== undefined ? { mistake: window.mistake } : {}),
-					},
-				},
-				{ triggerTurn: false },
-			);
-		} else {
-			// "continue" means work remains: send the continue message to start the real work turn.
-			// It is both the fold's end marker and the only kept message from the whole exchange.
-			getPi().sendMessage(
-				{
-					customType: CONTINUATION_MESSAGE_TYPE,
-					content: continuationText(state.message || undefined),
-					display: true,
-					details: { exchangeId: window.exchangeId },
-				},
-				{ triggerTurn: true, deliverAs: "followUp" },
-			);
-		}
-		// History record only: it gets a TUI renderer and stays for reading back, but never enters the model context.
-		// One entry per exchange. The reply is the note the AI passed to watchdog_decide; a failed check keeps the
-		// provider error, and a check where the model made a mistake says what it did instead of a blanket "no answer".
-		const reply =
-			window.note ?? window.mistake ?? (outcome === "empty" ? EMPTY_REPLY_NOTE : window.failureMessage || undefined);
-		// Only true silence counts toward the streak: a mistake means the check's prompt changes next time
-		// (the model sees its mistake), and failed means the provider died — neither is "the model went quiet".
-		let streak: number | undefined;
-		if (outcome === "empty" && window.mistake === undefined) {
-			setEmptyStreak(getEmptyStreak() + 1);
-			streak = getEmptyStreak();
-			if (getEmptyStreak() === EMPTY_STREAK_WARN) {
-				ctx.ui.notify(
-					`watchdog: the model replied empty ${EMPTY_STREAK_WARN} checks in a row — it looks broken; /watchdog stop if this is a loop`,
-					"warning",
-				);
-			}
-		} else if (outcome !== "failed") {
-			setEmptyStreak(0);
-		}
-		getPi().appendEntry<DecisionCardData>(DECISION_ENTRY_TYPE, {
-			exchangeId: window.exchangeId,
-			outcome,
-			reply,
-			decision:
-				window.decision === DECISION_CONTINUE ? undefined : (window.decision as "done" | "wait_user" | undefined),
-			suspended: outcome === "stop" && (window.suspended ?? isSuspended()),
-			...(streak !== undefined ? { emptyStreak: streak } : {}),
-			nudgeCount: state.nudgeCount,
-			maxNudges: state.maxNudges,
-			ts: Date.now(),
-		});
+		// Fallback close for runs that never reached the boundary (real pi skips it when a run was
+		// aborted): here the session IS idle, so the idle check applies again — it is the superseded
+		// signal this path lost when the boundary took over.
+		closeDecisionWindow(
+			window,
+			resolvedOutcome(
+				window,
+				_event.aborted === true,
+				() => ctx.isIdle(),
+				() => ctx.hasPendingMessages(),
+			),
+			false,
+			ctx,
+		);
 	}
 	if (!isRunning()) return;
 	setActiveCtx(ctx);
@@ -184,12 +115,132 @@ export async function onAgentSettled(_event: AgentSettledEvent, ctx: ExtensionCo
 }
 
 /**
- * Close an answered "continue" check at the settle boundary instead of a follow-up send from agent_settled.
+ * What ended the decision turn, computed ONCE from every signal: the boundary's run outcome (aborted =
+ * ESC), pending messages, and the window flags. Both the close-out drafts and the continuation decision
+ * must read the same value — computing superseded after the close-out (the first 3b-1 draft) let an
+ * aborted boundary record a "continue" card with no fold marker and a wrongly reset streak.
  *
- * The boundary is pi's actionable done-gate: appending the continuation as an entry draft and returning
- * `continue: true` starts the work turn in-band, so the continuation can never be dropped by a
- * fire-and-forget send and never races the settle. Every other outcome (stop, superseded, failed, empty)
- * still closes in onAgentSettled exactly as before — returning nothing here passes the decision through.
+ * `checkIdle` is the ctx.isIdle() read, passed in because the two paths disagree on it: at the boundary
+ * the run is still active (idle is false for the WHOLE dispatch, so reading it there would void every
+ * clean close), while the settled fallback runs after the session went idle, where it is meaningful.
+ */
+function resolvedOutcome(
+	window: NonNullable<ReturnType<typeof getDecisionWindow>>,
+	runAborted: boolean,
+	checkIdle: (() => boolean) | undefined,
+	hasPending: (() => boolean) | undefined,
+): DecisionCardData["outcome"] {
+	const superseded =
+		runAborted ||
+		checkIdle?.() === false ||
+		hasPending?.() === true ||
+		window.userInterjected === true ||
+		window.aborted === true;
+	return decisionOutcome(window, superseded);
+}
+
+/**
+ * Close an open decision window and return what the boundary should commit. Shared by the boundary
+ * handler (primary) and onAgentSettled (fallback): one close-out, so cards, fold markers and streak
+ * accounting cannot drift between the two paths. `outcome` is computed by the caller via
+ * resolvedOutcome() BEFORE this runs — drafts and continuation both follow that one value.
+ *
+ * `asDrafts` selects the channel: true → entry drafts the caller returns from `agent_before_settle`
+ * (committed by pi in order, continuation last); false → direct `pi.sendMessage`/`appendEntry` calls
+ * from `agent_settled`, where the boundary never fired and the run is already over.
+ */
+function closeDecisionWindow(
+	window: NonNullable<ReturnType<typeof getDecisionWindow>>,
+	outcome: DecisionCardData["outcome"],
+	asDrafts: boolean,
+	ctx: ExtensionContext,
+): (CustomEntryDraft | CustomMessageEntryDraft)[] {
+	setDecisionWindow(null);
+	// The window is gone either way: publish before any return, so consumers gating tools off the
+	// state broadcast (verification gate × "done") see the check turn close.
+	publishState();
+	const drafts: (CustomEntryDraft | CustomMessageEntryDraft)[] = [];
+	if (outcome === "continue") {
+		setEmptyStreak(0); // an answered check is the opposite of a silent one
+	} else {
+		// A check answered with text but no tool call is a mistake too: the model wrote its delivery into a
+		// channel the watchdog ignores, so the answer never counted. No tool_call hook fires for prose, so
+		// scan the branch: the run that just ended is the tip, its newest assistant row IS this turn's.
+		if (outcome === "empty" && window.mistake === undefined && lastAssistantTextFromBranch(ctx) !== undefined) {
+			window.mistake = `answered with text instead of calling ${TOOL_NAME} — text is not an answer`;
+		}
+		// A mistake (wrong tool, text-only answer) rides into the next check's prompt, so the model sees what
+		// it did wrong; kept only for an empty check, or the note would outlive the exchange it explains —
+		// an answered check folds whole, so its evidence is gone and the note would dangle without a referent.
+		if (outcome === "empty" && window.mistake !== undefined) setLastMistake(window.mistake);
+		const marker: CustomMessageEntryDraft = {
+			type: "custom_message",
+			customType: FOLD_MESSAGE_TYPE,
+			content: "",
+			display: false,
+			details: {
+				exchangeId: window.exchangeId,
+				outcome,
+				// The mistake rides on the fold marker: folding reads it to keep the assistant row that
+				// carries the evidence, so the next check's mistake note has its proof in view.
+				...(outcome === "empty" && window.mistake !== undefined ? { mistake: window.mistake } : {}),
+			},
+		};
+		if (asDrafts) drafts.push(marker);
+		else getPi().sendMessage(marker, { triggerTurn: false });
+	}
+	// History record only: it gets a TUI renderer and stays for reading back, but never enters the model context.
+	// One entry per exchange. The reply is the note the AI passed to watchdog_decide; a failed check keeps the
+	// provider error, and a check where the model made a mistake says what it did instead of a blanket "no answer".
+	const reply =
+		window.note ?? window.mistake ?? (outcome === "empty" ? EMPTY_REPLY_NOTE : window.failureMessage || undefined);
+	// Only true silence counts toward the streak: a mistake means the check's prompt changes next time
+	// (the model sees its mistake), and failed means the provider died — neither is "the model went quiet".
+	let streak: number | undefined;
+	if (outcome === "empty" && window.mistake === undefined) {
+		setEmptyStreak(getEmptyStreak() + 1);
+		streak = getEmptyStreak();
+		if (getEmptyStreak() === EMPTY_STREAK_WARN) {
+			ctx.ui.notify(
+				`watchdog: the model replied empty ${EMPTY_STREAK_WARN} checks in a row — it looks broken; /watchdog stop if this is a loop`,
+				"warning",
+			);
+		}
+	} else if (outcome !== "failed") {
+		setEmptyStreak(0);
+	}
+	const cardData: DecisionCardData = {
+		exchangeId: window.exchangeId,
+		outcome,
+		reply,
+		decision: window.decision === DECISION_CONTINUE ? undefined : (window.decision as "done" | "wait_user" | undefined),
+		suspended: outcome === "stop" && (window.suspended ?? isSuspended()),
+		...(streak !== undefined ? { emptyStreak: streak } : {}),
+		nudgeCount: state.nudgeCount,
+		maxNudges: state.maxNudges,
+		ts: Date.now(),
+	};
+	const card: CustomEntryDraft = {
+		type: "custom",
+		customType: DECISION_ENTRY_TYPE,
+		data: cardData,
+	};
+	if (asDrafts) drafts.push(card);
+	else getPi().appendEntry<DecisionCardData>(DECISION_ENTRY_TYPE, cardData);
+	return drafts;
+}
+
+/**
+ * The v3.1 primary closer: every decision-window outcome settles here, in-band. An answered "continue"
+ * becomes the continuation entry draft + `continue: true` (the work turn starts from the boundary, no
+ * fire-and-forget send); stop/superseded/failed/empty become fold-marker + card drafts and the session
+ * settles normally, with the countdown re-armed by onAgentSettled.
+ *
+ * A stop answer ("done"/"wait_user") reaches this handler with the watchdog already torn down
+ * (stopWatchdog soft-stopped before the turn ended), so the running check is deliberately dropped:
+ * only "an open decision window" gates, not liveness. The stop still closes HERE — fold marker and
+ * card ride the boundary — and onAgentSettled, seeing the window gone, only re-arms (a no-op while
+ * stopped). This keeps the fallback from double-writing a close the boundary already did.
  *
  * The superseded test cannot read ctx.isIdle() here: the run is still active for the whole boundary
  * dispatch (the session only goes idle when agent_settled fires), so the ESC/interjection signals that
@@ -200,34 +251,20 @@ export function onBeforeSettle(
 	ctx: ExtensionContext,
 ): AgentBeforeSettleEventResult | undefined {
 	const window = getDecisionWindow();
-	if (window === null || !isRunning()) return undefined;
-	const superseded =
-		event.outcome === "aborted" ||
-		ctx.hasPendingMessages() ||
-		window.userInterjected === true ||
-		window.aborted === true;
-	if (decisionOutcome(window, superseded) !== "continue") return undefined;
-	// Close the window before composing the result, so consumers gating tools off the state broadcast
-	// (verification gate × "done") see the check turn close, and onAgentSettled has nothing left to close.
-	setDecisionWindow(null);
-	publishState();
-	setEmptyStreak(0); // an answered check is the opposite of a silent one
-	// History record only; same card fields onAgentSettled used to write for this outcome.
-	getPi().appendEntry<DecisionCardData>(DECISION_ENTRY_TYPE, {
-		exchangeId: window.exchangeId,
-		outcome: "continue",
-		reply: window.note,
-		decision: undefined,
-		nudgeCount: state.nudgeCount,
-		maxNudges: state.maxNudges,
-		ts: Date.now(),
-	});
+	if (window === null) return undefined;
+	// The outcome is computed once, BEFORE anything is written: the same value drives the close-out
+	// drafts and the continuation decision. The boundary event carries the run's outcome, so an aborted
+	// run can never be recorded as a clean "continue".
+	const outcome = resolvedOutcome(window, event.outcome === "aborted", undefined, () => ctx.hasPendingMessages());
+	const drafts = closeDecisionWindow(window, outcome, true, ctx);
+	if (outcome !== "continue") return { entries: [...event.entries, ...drafts] };
 	// The continuation is both the fold's end marker and the only kept message from the whole exchange.
 	// Entry-append is what makes the continuation runnable: after the model's answer the context ends on
 	// an assistant message, so a bare { continue: true } would fail canContinue and silently do nothing.
 	return {
 		entries: [
 			...event.entries,
+			...drafts,
 			{
 				type: "custom_message",
 				customType: CONTINUATION_MESSAGE_TYPE,
