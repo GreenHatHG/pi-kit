@@ -5,7 +5,7 @@
 import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
 import { parseConfig, parseEnvConfig } from "./config.ts";
 import { startWatchdog } from "./start.ts";
-import { isRunning, setActiveCtx, state } from "./state.ts";
+import { isRunning } from "./state.ts";
 import { isRestoredReason } from "./utils.ts";
 
 /** Session opened: auto-start when the env var asks for it. */
@@ -43,4 +43,3 @@ export function onSessionStart(event: SessionStartEvent, ctx: ExtensionContext) 
 		}
 	}
 }
-

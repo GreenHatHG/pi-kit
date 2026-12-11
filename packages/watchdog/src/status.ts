@@ -92,12 +92,13 @@ export type WatchdogPhase =
 export function currentPhase(): WatchdogPhase {
 	if (isSuspended()) return { kind: "suspended" };
 	if (state.interrupted) return { kind: "interrupted" };
+	// The in-boundary hold keeps the deadline set while paused, so the pause check comes first.
+	if (state.pausedByInput) return { kind: "paused-input" };
+	if (state.pausedByActivity) return { kind: "paused-activity" };
 	if (state.countdownDeadline != null) {
 		const remainingSeconds = Math.max(0, Math.ceil((state.countdownDeadline - Date.now()) / 1000));
 		return { kind: "counting", remainingSeconds };
 	}
-	if (state.pausedByInput) return { kind: "paused-input" };
-	if (state.pausedByActivity) return { kind: "paused-activity" };
 	return { kind: "idle" };
 }
 

@@ -46,6 +46,18 @@ export const DECISION_MESSAGE =
 /** How long after the last key press we still treat the user as busy, so we hold the countdown. */
 export const ACTIVITY_GRACE_MS = 2000;
 
+/** In-boundary countdown: one poll tick while the settle loop is blocked on us. */
+export const POLL_MS = 250;
+/** After this many silent checks in a row, tell the user the model looks broken. */
+export const EMPTY_STREAK_WARN = 3;
+
+/**
+ * In-boundary countdown: the total hold bound. Pause-on-typing can no longer outlive the boundary (the
+ * session settles when the handler returns), so "hold" means shifting the deadline — and an editor left
+ * open must not pin the session busy forever. Past this cap we give the spell up and let it settle.
+ */
+export const MAX_HOLD_MS = 60_000;
+
 /** The single tool an AI uses to answer a check and to stop on its own. */
 export const TOOL_NAME = "watchdog_decide";
 

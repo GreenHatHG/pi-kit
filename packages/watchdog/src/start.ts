@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { armCountdown, ensureTerminalInputListener, startTicker, teardown } from "./countdown.ts";
+import { ensureTerminalInputListener, teardown } from "./countdown.ts";
 import { registerDecideTool } from "./decide-tool.ts";
 import { MODE_POLICY, modeFromKeepAlive } from "./mode.ts";
 import { hasMessages } from "./run-scan.ts";
@@ -35,22 +35,22 @@ export function startWatchdog(
 	setOnStopFired(false); // A fresh run may fire the stop hook once again.
 	setLastMistake(undefined); // a fresh run starts clean; a stale note would misname its first check
 	setActiveCtx(ctx);
-	startTicker();
 	ensureTerminalInputListener(ctx);
+	// Paint the initial status line even while idle (⏱▶): the old ticker did this every second.
+	renderStatus(ctx);
 
-	// Idle now? Maybe count down. Otherwise wait for agent_settled.
-	// No messages yet: nothing to nudge, so wait for the first agent_settled.
-	// Restored sessions (resume/fork) are the same: old history isn't real work.
-	if (ctx.isIdle()) {
-		if (hasMessages(ctx) && !restored) {
-			armCountdown(ctx);
-		} else {
-			renderStatus(ctx);
-			const why = restored ? "restored session, waiting for real work" : "session has no messages yet";
-			ctx.ui.notify(`watchdog: ${why}; countdown starts after the AI's first run`, "info");
-		}
-	} else {
-		renderStatus(ctx);
+	// v3.1: no timer to arm here — the countdown runs in the agent_before_settle boundary, which only
+	// fires after a real run ends. A brand-new session has no work turn behind it anyway. A restored
+	// one (resume/fork) does carry old history, but none of it is real work, so the boundary skips its
+	// first idle spell too (state.restored); the notice keeps that visible to the user.
+	state.restored = restored;
+	if (restored) {
+		ctx.ui.notify(
+			"watchdog: restored session, waiting for real work; countdown starts after the AI's first run",
+			"info",
+		);
+	} else if (!hasMessages(ctx)) {
+		ctx.ui.notify("watchdog: session has no messages yet; countdown starts after the AI's first run", "info");
 	}
 
 	ctx.ui.notify(

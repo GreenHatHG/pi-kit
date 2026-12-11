@@ -17,6 +17,7 @@ import {
 	DECISION_CONTINUE,
 	DECISION_DONE,
 	DECISION_ENTRY_TYPE,
+	DECISION_MESSAGE_TYPE,
 	DECISION_WAIT_USER,
 	EMPTY_REPLY_NOTE,
 	type ExternalCheckAnswer,
@@ -27,13 +28,14 @@ import {
 	TOOL_NAME,
 	WATCHDOG_CHECK_EVENT,
 } from "./constants.ts";
-import { armCountdown, teardown } from "./countdown.ts";
+import { runCountdown, teardown, warnEmptyStreak } from "./countdown.ts";
 import type { DecisionCardData } from "./decision-card.ts";
 import { decisionOutcome, lastAssistantTextFromBranch } from "./run-scan.ts";
 import {
 	createExchangeId,
 	getDecisionWindow,
 	getEmptyStreak,
+	getLastCheckContent,
 	getPi,
 	hasOnStopFired,
 	isRunning,
@@ -46,13 +48,9 @@ import {
 	setOnStopFired,
 	setPendingProactiveStop,
 	state,
-	stopWithoutCtx,
 } from "./state.ts";
-import { publishState, publishStopped, renderStatus } from "./status.ts";
+import { publishState, publishStopped } from "./status.ts";
 import { isRecord } from "./utils.ts";
-
-/** After this many silent checks in a row, tell the user the model looks broken. */
-const EMPTY_STREAK_WARN = 3;
 
 /**
  * Block all tools except watchdog_decide during a decision turn, so the exchange stays one clean foldable block.
@@ -109,9 +107,10 @@ export async function onAgentSettled(_event: AgentSettledEvent, ctx: ExtensionCo
 			ctx,
 		);
 	}
-	if (!isRunning()) return;
 	setActiveCtx(ctx);
-	armCountdown(ctx); // Queued turns and failed/empty checks are done, so count down again.
+	// No re-arm here (v3.1): the countdown lives in the boundary handler. This settled hook is only the
+	// fallback closer for runs that never reached it (aborted runs skip the boundary in real pi) — and
+	// after an aborted run the interrupted flag correctly suppresses the next countdown on its own.
 }
 
 /**
@@ -200,12 +199,7 @@ function closeDecisionWindow(
 	if (outcome === "empty" && window.mistake === undefined) {
 		setEmptyStreak(getEmptyStreak() + 1);
 		streak = getEmptyStreak();
-		if (getEmptyStreak() === EMPTY_STREAK_WARN) {
-			ctx.ui.notify(
-				`watchdog: the model replied empty ${EMPTY_STREAK_WARN} checks in a row — it looks broken; /watchdog stop if this is a loop`,
-				"warning",
-			);
-		}
+		warnEmptyStreak(ctx, streak);
 	} else if (outcome !== "failed") {
 		setEmptyStreak(0);
 	}
@@ -231,46 +225,73 @@ function closeDecisionWindow(
 }
 
 /**
- * The v3.1 primary closer: every decision-window outcome settles here, in-band. An answered "continue"
- * becomes the continuation entry draft + `continue: true` (the work turn starts from the boundary, no
- * fire-and-forget send); stop/superseded/failed/empty become fold-marker + card drafts and the session
- * settles normally, with the countdown re-armed by onAgentSettled.
+ * The v3.1 boundary handler — the watchdog's whole idle engine, in-band. Two roles, in one dispatch:
  *
- * A stop answer ("done"/"wait_user") reaches this handler with the watchdog already torn down
- * (stopWatchdog soft-stopped before the turn ended), so the running check is deliberately dropped:
- * only "an open decision window" gates, not liveness. The stop still closes HERE — fold marker and
- * card ride the boundary — and onAgentSettled, seeing the window gone, only re-arms (a no-op while
- * stopped). This keeps the fallback from double-writing a close the boundary already did.
+ * 1. Close an open decision window (a check turn that just ended): every outcome closes here. An
+ *    answered "continue" becomes the continuation entry draft + `continue: true`; stop/superseded/
+ *    failed/empty become fold-marker + card drafts and the session settles.
+ * 2. Run the countdown: no window open + watchdog running + the run actually ended → block in-band
+ *    (the host awaits us) in the poll loop until the idle timeout elapses, then append the nudge entry
+ *    and return `continue: true` — the check turn STARTS from the boundary. No out-of-band sends, no
+ *    timers, no waitingForIdle: the boundary only fires when the run truly ended, so the "timer ran
+ *    out while busy" race cannot exist in-band.
+ *
+ * A stop answer ("done"/"wait_user") reaches the close path with the watchdog already torn down
+ * (stopWatchdog soft-stopped before the turn ended), so "an open decision window" gates the close, not
+ * liveness — but the COUNTDOWN only runs when the watchdog is actually running.
  *
  * The superseded test cannot read ctx.isIdle() here: the run is still active for the whole boundary
  * dispatch (the session only goes idle when agent_settled fires), so the ESC/interjection signals that
- * used to ride on idle state are read from the run outcome and the window flags instead.
+ * used to ride on idle state are read from the run outcome and the window flags instead. The countdown
+ * loop likewise never consults isIdle() — it owns the wait by construction.
  */
-export function onBeforeSettle(
+export async function onBeforeSettle(
 	event: AgentBeforeSettleEvent,
 	ctx: ExtensionContext,
-): AgentBeforeSettleEventResult | undefined {
+): Promise<AgentBeforeSettleEventResult | undefined> {
 	const window = getDecisionWindow();
-	if (window === null) return undefined;
-	// The outcome is computed once, BEFORE anything is written: the same value drives the close-out
-	// drafts and the continuation decision. The boundary event carries the run's outcome, so an aborted
-	// run can never be recorded as a clean "continue".
-	const outcome = resolvedOutcome(window, event.outcome === "aborted", undefined, () => ctx.hasPendingMessages());
-	const drafts = closeDecisionWindow(window, outcome, true, ctx);
-	if (outcome !== "continue") return { entries: [...event.entries, ...drafts] };
-	// The continuation is both the fold's end marker and the only kept message from the whole exchange.
-	// Entry-append is what makes the continuation runnable: after the model's answer the context ends on
-	// an assistant message, so a bare { continue: true } would fail canContinue and silently do nothing.
+	if (window !== null) {
+		const outcome = resolvedOutcome(window, event.outcome === "aborted", undefined, () => ctx.hasPendingMessages());
+		const drafts = closeDecisionWindow(window, outcome, true, ctx);
+		if (outcome !== "continue") return { entries: [...event.entries, ...drafts] };
+		// The continuation is both the fold's end marker and the only kept message from the whole exchange.
+		// Entry-append is what makes the continuation runnable: after the model's answer the context ends on
+		// an assistant message, so a bare { continue: true } would fail canContinue and silently do nothing.
+		return {
+			entries: [
+				...event.entries,
+				...drafts,
+				{
+					type: "custom_message",
+					customType: CONTINUATION_MESSAGE_TYPE,
+					content: continuationText(state.message || undefined),
+					display: true,
+					details: { exchangeId: window.exchangeId },
+				},
+			],
+			continue: true,
+		};
+	}
+	// No decision window: a normal work turn just ended. This is where the idle countdown lives (v3.1).
+	if (!isRunning() || state.interrupted) return undefined;
+	// Run the in-band countdown; it spends the nudge budget, asks external checkers, and either opens
+	// the decision window (model check) or not (external continue). Anything other than "spend a nudge"
+	// lets the session settle (return undefined).
+	const spendNudge = await runCountdown(ctx);
+	if (!spendNudge) return undefined;
+	// The entry: appended as a draft so it lands in the transcript AND makes the next turn runnable
+	// (canContinue). An open window means a model check (nudge type, exchangeId for folding); no window
+	// means an external checker's instruction (continuation type, which folding keeps whole).
+	const exchangeId = getDecisionWindow()?.exchangeId;
 	return {
 		entries: [
 			...event.entries,
-			...drafts,
 			{
 				type: "custom_message",
-				customType: CONTINUATION_MESSAGE_TYPE,
-				content: continuationText(state.message || undefined),
+				customType: exchangeId === undefined ? CONTINUATION_MESSAGE_TYPE : DECISION_MESSAGE_TYPE,
+				content: getLastCheckContent(),
 				display: true,
-				details: { exchangeId: window.exchangeId },
+				...(exchangeId === undefined ? { details: {} } : { details: { exchangeId } }),
 			},
 		],
 		continue: true,
@@ -295,32 +316,6 @@ export function askExternalCheck(): ExternalCheckAnswer | undefined {
 	if (decision !== "continue" && decision !== "done") return undefined;
 	const message = (answer as { message?: unknown }).message;
 	return { decision, message: typeof message === "string" && message.trim() ? message : undefined };
-}
-
-/**
- * Send an external checker's continue instruction as the real work-turn message. Reuses the plain
- * continuation type — no decision hint preceded it, so folding finds no range and keeps it whole,
- * which is exactly right: it is a real instruction the model must see in later requests too.
- */
-export function sendExternalContinuation(ctx: ExtensionContext, message: string | undefined) {
-	try {
-		const content = message?.trim() || continuationText(state.message || undefined);
-		getPi().sendMessage(
-			{
-				customType: CONTINUATION_MESSAGE_TYPE,
-				content,
-				display: true,
-				details: {},
-			},
-			{ triggerTurn: true, deliverAs: "followUp" },
-		);
-	} catch {
-		// Same stale-ctx story as the normal check path: the send failed, so stop for real instead of
-		// leaving a watchdog that fires on a dead session.
-		stopWithoutCtx();
-		return;
-	}
-	renderStatus(ctx);
 }
 
 // ---------- external stop contracts (moved from decide-tool.ts) ----------

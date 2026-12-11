@@ -1,6 +1,12 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { askExternalCheck, sendExternalContinuation } from "./check.ts";
-import { DECISION_MESSAGE, DECISION_MESSAGE_TYPE, STATUS_KEY } from "./constants.ts";
+import {
+	continuationText,
+	DECISION_MESSAGE,
+	EMPTY_STREAK_WARN,
+	MAX_HOLD_MS,
+	POLL_MS,
+	STATUS_KEY,
+} from "./constants.ts";
 import { MODE_POLICY } from "./mode.ts";
 import { hasMessages } from "./run-scan.ts";
 import {
@@ -8,12 +14,12 @@ import {
 	createExchangeId,
 	getActiveCtx,
 	getLastMistake,
-	getPi,
 	getUnsubTerminalInput,
 	isRunning,
 	isSuspended,
 	setActiveCtx,
 	setDecisionWindow,
+	setLastCheckContent,
 	setLastMistake,
 	setOnStopFired,
 	setUnsubTerminalInput,
@@ -22,7 +28,7 @@ import {
 } from "./state.ts";
 import { ctxAlive, editorHasText, publishState, publishStopped, renderStatus, userActive } from "./status.ts";
 
-/** Countdown, pause/resume, teardown, ticker, and sending the decision check. */
+/** Countdown, pause/resume, teardown, and the in-boundary decision-check poll loop (v3.1). */
 
 /**
  * A replaced session leaves us a dead ctx: pi exits on an uncaught timer throw, so hanging up beats painting.
@@ -41,8 +47,9 @@ const unsubTerminalInput = () => getUnsubTerminalInput();
 const lastMistake = () => getLastMistake();
 
 /**
- * Stop or pause: clear timers and status; keep mode only pauses, and the tool stays registered to keep the prompt cache stable.
- * `force` means really stop, even in keep mode; `force = false` lets keep mode just take a nap.
+ * Stop or pause: clear countdown state and status; keep mode only pauses, and the tool stays registered
+ * to keep the prompt cache stable. `force` means really stop, even in keep mode; `force = false` lets
+ * keep mode just take a nap.
  */
 export function teardown(ctx?: ExtensionContext, force = true, publish = true) {
 	// Keep mode + soft stop = nap, not death; the next real user message wakes us up.
@@ -52,10 +59,6 @@ export function teardown(ctx?: ExtensionContext, force = true, publish = true) {
 	state.pausedByActivity = false;
 	state.interrupted = false;
 	clearCountdown();
-	if (state.ticker) {
-		clearInterval(state.ticker);
-		state.ticker = null;
-	}
 	if (!suspend) {
 		// All the way off: wipe the status line and stop watching keys.
 		try {
@@ -85,21 +88,16 @@ export function resumeWatchdog(ctx: ExtensionContext) {
 	state.interrupted = false;
 	setOnStopFired(false); // A resumed run is a fresh run: its later stop may fire the hook once again.
 	setActiveCtx(ctx);
-	startTicker();
 	ensureTerminalInputListener(ctx);
 	if (ctx.isIdle()) {
-		if (hasMessages(ctx)) {
-			armCountdown(ctx);
-		} else {
-			renderStatus(ctx);
+		if (!hasMessages(ctx)) {
 			ctx.ui.notify(
 				"watchdog: monitoring resumed, session has no messages yet; countdown starts after the AI's first run",
 				"info",
 			);
 		}
-	} else {
-		renderStatus(ctx);
 	}
+	renderStatus(ctx);
 	ctx.ui.notify(
 		`watchdog: keep-mode monitoring resumed (nudge after ${Math.round(state.timeoutMs / 1000)}s idle, up to ${state.maxNudges} times)`,
 		"info",
@@ -107,85 +105,75 @@ export function resumeWatchdog(ctx: ExtensionContext) {
 	publishState();
 }
 
-/** Watch raw keys: any key means the user is busy, so pause the countdown right away (only interactive mode gives us onTerminalInput). */
+/** Watch raw keys: any key means the user is busy, so the in-boundary loop must hold (only interactive mode gives us onTerminalInput). */
 export function ensureTerminalInputListener(ctx: ExtensionContext) {
 	if (unsubTerminalInput()) return;
 	const ui = ctx.ui as any;
 	if (typeof ui.onTerminalInput !== "function") return;
 	setUnsubTerminalInput(
-		ui.onTerminalInput(() => {
+		ui.onTerminalInput((data: string) => {
 			state.lastInputAt = Date.now();
-			if (!isRunning() || state.countdownDeadline == null) return;
-			// A key just landed, so pause now instead of waiting for the ticker.
-			clearCountdown();
-			state.pausedByActivity = true;
-			renderStatus(activeCtx() ?? ctx);
+			// A raw ESC byte during the countdown is an instant cancel signal: the in-boundary loop polls
+			// this flag every tick, and returning no entries means no stray nudge draft ever lands.
+			if (data === "\x1b" || data === "\x1b]") state.escSeen = true;
 		}),
 	);
 }
 
-/** AI went idle: start the countdown, or pause first if the user is typing or pressing keys. */
-export function armCountdown(ctx: ExtensionContext) {
-	if (!isRunning()) return;
+/**
+ * The v3.1 in-boundary countdown: runs INSIDE `agent_before_settle`, which the host awaits — the settle
+ * loop blocks for the whole wait. Polls every POLL_MS until the idle timeout elapses, then spends one
+ * nudge. While the user types or presses keys the deadline holds in place (bounded by MAX_HOLD_MS, so an
+ * editor left open cannot pin the session busy forever); Esc cancels instantly (returning before any
+ * draft is composed, so no stray nudge entry can land — host abort-suppression is only the backstop).
+ *
+ * Returns the boundary result: undefined (let the session settle) or the nudge draft + continue:true.
+ * Every path here either returns undefined or calls the nudger in countdown.ts, which owns budgets.
+ */
+export async function runCountdown(ctx: ExtensionContext): Promise<boolean> {
+	// ESC stopped the last run: skip this idle spell entirely and wait for the user's next real message.
 	if (state.interrupted) {
-		// ESC stopped the last run: skip this idle spell and wait for the user's next real message.
 		renderStatus(ctx);
-		return;
+		return false;
+	}
+	// A restored session's first idle spell is old history, not real work; one skip is enough.
+	if (state.restored) {
+		state.restored = false;
+		renderStatus(ctx);
+		return false;
+	}
+	state.escSeen = false;
+	let deadline = Date.now() + state.timeoutMs;
+	const holdLimit = Date.now() + MAX_HOLD_MS;
+	state.countdownDeadline = deadline;
+	renderStatus(ctx);
+	while (Date.now() < deadline) {
+		await sleep(POLL_MS);
+		if (!isRunning() || state.escSeen) {
+			clearCountdown();
+			return false;
+		}
+		if (dropStaleCtx(ctx)) return false;
+		if (editorHasText(ctx) || userActive()) {
+			// ⏱✍ hold: shift the deadline in place instead of arming a fresh full wait, but never past
+			// the hold cap — an editor left open gives this spell up and lets the session settle.
+			deadline += POLL_MS;
+			state.pausedByInput = editorHasText(ctx);
+			state.pausedByActivity = !state.pausedByInput;
+			if (Date.now() > holdLimit) {
+				clearCountdown();
+				return false;
+			}
+			renderStatus(ctx);
+			continue;
+		}
+		state.pausedByInput = false;
+		state.pausedByActivity = false;
+		state.countdownDeadline = deadline;
+		renderStatus(ctx);
 	}
 	clearCountdown();
-	if (editorHasText(ctx)) {
-		state.pausedByInput = true;
-		renderStatus(ctx);
-		return;
-	}
-	if (userActive()) {
-		state.pausedByActivity = true;
-		renderStatus(ctx);
-		return;
-	}
-	state.pausedByInput = false;
-	state.pausedByActivity = false;
-	state.countdownDeadline = Date.now() + state.timeoutMs;
-	state.timer = setTimeout(() => {
-		state.timer = null;
-		void fireNudge(ctx);
-	}, state.timeoutMs);
-	renderStatus(ctx);
-}
-
-/** Countdown hit zero: nudge only if the AI is still idle. */
-async function fireNudge(ctx: ExtensionContext) {
-	state.countdownDeadline = null;
-	if (!isRunning()) return;
-	if (dropStaleCtx(ctx)) return;
-	if (!ctx.isIdle()) {
-		// Busy right now: another run (its agent_settled re-arms us), or pi compacting, which never fires
-		// agent_settled at all. Don't drop the idle spell; the ticker re-arms once the session is idle.
-		state.waitingForIdle = true;
-		return;
-	}
-	if (editorHasText(ctx)) {
-		// Race guard: user is typing but the ticker hasn't paused us yet.
-		state.pausedByInput = true;
-		renderStatus(ctx);
-		return;
-	}
-	if (userActive()) {
-		// Race guard: user is pressing keys but the key event hasn't reached us yet.
-		state.pausedByActivity = true;
-		renderStatus(ctx);
-		return;
-	}
-
-	sendDecision(ctx);
-}
-
-/**
- * Spend one nudge on a decision check: bump the count, auto-stop at the cap, then send the decision
- * message. The countdown and the retry after a failed check both go through here, so every check
- * (including a retry) draws from the same `max=` budget.
- */
-export function sendDecision(ctx: ExtensionContext): boolean {
+	// Budget: the cap auto-stops before spending a nudge over it.
 	state.nudgeCount++;
 	if (state.nudgeCount > state.maxNudges) {
 		state.mode = "once"; // Hit the cap, so the run is stuck; stop even in keep mode.
@@ -195,8 +183,8 @@ export function sendDecision(ctx: ExtensionContext): boolean {
 		return false;
 	}
 	// Ask other extensions first: a listener (e.g. a driver loop with its own completion checks) answers
-	// in the synchronous emit, and its answer replaces the model check entirely. The answer is one shot
-	// per emit — the next countdown asks again, so a stale answer can never pin the watchdog down.
+	// in the synchronous emit, and its answer replaces the model check entirely. One shot per check.
+	const { askExternalCheck } = await import("./check.ts");
 	const answer = askExternalCheck();
 	if (answer) {
 		if (answer.decision === "done") {
@@ -207,74 +195,50 @@ export function sendDecision(ctx: ExtensionContext): boolean {
 			publishStopped("ai-stop");
 			return false;
 		}
-		sendExternalContinuation(ctx, answer.message);
+		// External continue: the boundary sends the checker's instruction as the work-turn ENTRY (v3.1,
+		// no out-of-band send). No decision hint preceded it, so no window opens and folding keeps it.
+		setLastCheckContent(answer.message?.trim() || continuationText(state.message || undefined));
+		renderStatus(ctx);
 		return true;
 	}
-	try {
-		const exchangeId = createExchangeId();
-		setDecisionWindow({ exchangeId });
-		// The previous check's mistake rides along in the prompt: the model cannot learn from a failure it
-		// never sees, and a fresh check with no mention of it is how the same mistake repeated twice.
-		const prevMistake = lastMistake();
-		const content = prevMistake
-			? `${DECISION_MESSAGE}\n\nYour last check went unanswered because of your own mistake: ${prevMistake}. This is a new check — answer it now.`
-			: DECISION_MESSAGE;
-		setLastMistake(undefined); // one mention per check; a new mistake replaces it
-		// display:true shows the collapsed check hint; details.exchangeId lets the context hook and the hint renderer find this exchange.
-		getPi().sendMessage(
-			{
-				customType: DECISION_MESSAGE_TYPE,
-				content,
-				display: true,
-				details: { exchangeId },
-			},
-			{ triggerTurn: true, deliverAs: "steer" },
-		);
-	} catch {
-		// Only a stale ctx throws here: pi swallows async send failures itself, a replaced session makes
-		// every pi and ctx call throw. Staying alive would leave a half-open decision window that blocks
-		// every tool in the next turn, so stop for real, touching neither the UI nor the event bus.
-		setDecisionWindow(null);
-		state.nudgeCount--; // the message never went out, so it does not spend a nudge
-		stopWithoutCtx();
-		return false;
-	}
+	openDecisionWindow();
 	renderStatus(ctx);
-	// Broadcast the open decision window: consumers gating "done" must stand down while every other
-	// tool is blocked here, or their refusal becomes an unsatisfiable demand (the done×verification
-	// deadlock). onAgentSettled's publish covers the close side.
-	publishState();
 	return true;
 }
 
-/** Once a second: repaint the seconds and watch the editor and keys so pauses come and go. */
-export function startTicker() {
-	if (state.ticker) clearInterval(state.ticker);
-	state.ticker = setInterval(() => {
-		const active = activeCtx();
-		if (!isRunning() || !active) return;
-		if (dropStaleCtx(active)) return;
-		if (state.waitingForIdle) {
-			// The countdown ran out while the session was busy; start a fresh one the moment it is idle.
-			if (active.isIdle()) armCountdown(active);
-			return;
-		}
-		if (state.countdownDeadline != null) {
-			if (editorHasText(active) || userActive()) {
-				const byText = editorHasText(active);
-				clearCountdown();
-				state.pausedByInput = byText;
-				state.pausedByActivity = !byText;
-			}
-			renderStatus(active);
-		} else if ((state.pausedByInput || state.pausedByActivity) && !editorHasText(active) && !userActive()) {
-			state.pausedByInput = false;
-			state.pausedByActivity = false;
-			if (active.isIdle()) {
-				armCountdown(active);
-			} else {
-				renderStatus(active); // AI is running; agent_settled will re-arm.
-			}
-		}
-	}, 1000);
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Open a decision window and remember the check's prompt content. The nudge ENTRY itself is appended by
+ * the boundary handler from this window — out-of-band sends are gone (v3.1); the entry draft is what
+ * makes the check turn runnable.
+ */
+export function openDecisionWindow(): string {
+	const exchangeId = createExchangeId();
+	setDecisionWindow({ exchangeId });
+	// The previous check's mistake rides along in the prompt: the model cannot learn from a failure it
+	// never sees, and a fresh check with no mention of it is how the same mistake repeated twice.
+	const prevMistake = lastMistake();
+	const content =
+		prevMistake === undefined
+			? DECISION_MESSAGE
+			: `${DECISION_MESSAGE}\n\nYour last check went unanswered because of your own mistake: ${prevMistake}. This is a new check — answer it now.`;
+	setLastCheckContent(content);
+	setLastMistake(undefined); // one mention per check; a new mistake replaces it
+	// Broadcast the open decision window: consumers gating "done" must stand down while every other
+	// tool is blocked here, or their refusal becomes an unsatisfiable demand (the done×verification
+	// deadlock). The close side publishes from closeDecisionWindow.
+	publishState();
+	return content;
+}
+
+/** The empty-streak warn, fired from the boundary close path when silence hits the threshold. */
+export function warnEmptyStreak(ctx: ExtensionContext, streak: number) {
+	if (streak !== EMPTY_STREAK_WARN) return;
+	ctx.ui.notify(
+		"watchdog: the model replied empty 3 checks in a row — it looks broken; /watchdog stop if this is a loop",
+		"warning",
+	);
 }

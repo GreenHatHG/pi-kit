@@ -57,13 +57,10 @@ export interface WatchdogState {
 	lastInputAt: number;
 	/** User hit ESC on the last run: skip this idle spell, clear on their next real message. */
 	interrupted: boolean;
-	/**
-	 * The countdown ran out while the session was busy: another run (agent_settled re-arms us), or pi
-	 * compacting, which never fires agent_settled at all. The ticker re-arms the countdown once idle.
-	 */
-	waitingForIdle: boolean;
-	timer: ReturnType<typeof setTimeout> | null;
-	ticker: ReturnType<typeof setInterval> | null;
+	/** A raw ESC byte landed during the in-boundary countdown: instant cancel, no nudge draft. */
+	escSeen: boolean;
+	/** Started from a restored session (resume/fork): old history is not real work, skip the first idle spell. */
+	restored: boolean;
 }
 
 /**
@@ -118,6 +115,8 @@ interface WatchdogGlobals {
 	toolRegistered: boolean;
 	unsubTerminalInput: (() => void) | null;
 	exchangeCounter: number;
+	/** The check prompt of the open decision window; the boundary handler appends it as the nudge entry. */
+	lastCheckContent: string;
 	pi: ExtensionAPI | undefined;
 	expandedHintIds: Set<string>;
 	expandedCardIds: Set<string>;
@@ -143,6 +142,7 @@ function globals(): WatchdogGlobals {
 			toolRegistered: false,
 			unsubTerminalInput: null,
 			exchangeCounter: 0,
+			lastCheckContent: "",
 			pi: undefined,
 			expandedHintIds: new Set(),
 			expandedCardIds: new Set(),
@@ -186,9 +186,8 @@ function freshState(): WatchdogState {
 		pausedByActivity: false,
 		lastInputAt: 0,
 		interrupted: false,
-		waitingForIdle: false,
-		timer: null,
-		ticker: null,
+		escSeen: false,
+		restored: false,
 	};
 }
 
@@ -202,7 +201,7 @@ export const state: WatchdogState = new Proxy({} as WatchdogState, {
 	},
 });
 
-/** Last ctx we saw; the ticker needs it to repaint the status bar. */
+/** Last ctx we saw; teardown and the in-boundary loop use it for status paints. */
 export function getActiveCtx(): ExtensionContext | null {
 	return globals().activeCtx;
 }
@@ -292,13 +291,15 @@ export function getPi(): ExtensionAPI {
 }
 
 export function clearCountdown() {
-	if (state.timer) {
-		clearTimeout(state.timer);
-		state.timer = null;
-	}
 	state.countdownDeadline = null;
-	// Any fresh arming replaces the wait; the flag only ever means "the timer already ran out once".
-	state.waitingForIdle = false;
+}
+
+/** The prompt content of the currently open decision window; set by openDecisionWindow. */
+export function getLastCheckContent(): string {
+	return globals().lastCheckContent;
+}
+export function setLastCheckContent(content: string) {
+	globals().lastCheckContent = content;
 }
 
 /**
@@ -311,10 +312,6 @@ export function stopWithoutCtx() {
 	state.pausedByActivity = false;
 	state.interrupted = false;
 	clearCountdown();
-	if (state.ticker) {
-		clearInterval(state.ticker);
-		state.ticker = null;
-	}
 	const unsub = globals().unsubTerminalInput;
 	if (unsub) {
 		unsub();

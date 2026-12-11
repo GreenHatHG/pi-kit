@@ -1,48 +1,26 @@
 // Re-export shim: the stop contracts now live in policy.ts.
 export { markProactiveStop, recordProactiveStop } from "./policy.ts";
-import { stopWatchdog } from "./policy.ts";
 
-import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
-import type { AgentToolResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
 	BAD_DECISION_NOTE,
 	DECISION_CONTINUE,
 	DECISION_DONE,
-	DECISION_ENTRY_TYPE,
 	DECISION_NOTE_MAX_CHARS,
 	DECISION_WAIT_USER,
 	DECISIONS,
 	type Decision,
 	NOT_IN_CHECK_TURN_NOTE,
-	STOP_MESSAGE_TYPE,
-	type StopDecision,
 	TOOL_DESCRIPTION,
 	TOOL_NAME,
 	TOOL_PROMPT_GUIDELINES,
 	TOOL_PROMPT_SNIPPET,
 	UNDELIVERED_STOP_NOTE,
 } from "./constants.ts";
-import { teardown } from "./countdown.ts";
-import type { DecisionCardData } from "./decision-card.ts";
+import { stopWatchdog } from "./policy.ts";
 import { turnCarriesText } from "./run-scan.ts";
-import {
-	createExchangeId,
-	getDecisionWindow,
-	getPi,
-	hasOnStopFired,
-	isRunning,
-	isSilentStopWarned,
-	isSuspended,
-	type PendingProactiveStop,
-	setOnStopFired,
-	setPendingProactiveStop,
-	setSilentStopWarned,
-	state,
-} from "./state.ts";
-import { publishStopped } from "./status.ts";
+import { getDecisionWindow, getPi, isRunning, isSilentStopWarned, isSuspended, setSilentStopWarned } from "./state.ts";
 
 /**
  * The one tool: answer a check, or stop on your own. Called from the check turn for all three answers, and
