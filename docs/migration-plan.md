@@ -19,7 +19,7 @@
 
 - - **Resilience** (keep the stream alive): pi-retry, watchdog
 - - **Safety / discipline**: bash-guard, run-limit, commit-guard
-- - **Orchestration**: goal-mode, tmux-subagent
+- - **Orchestration**: tmux-subagent (goal-mode stays where it is; not migrated into pi-kit)
 - - **Observability**: pi-metrics (maplezzk, only this one is used), tool-token-est
 - - **Capability / environment**: qmd-index, doubao-translate, kitmux, session-manager, web-access, vcc, command-history, context-inspector, pi-models
 
@@ -43,7 +43,7 @@ pi-kit/
       src/events.ts        # v3: agent_before_settle result types ({ entries, continue }); v2 bus-event types deleted after migration
     watchdog/              # Batch 2 splits core/policy/enabler
     run-limit/  commit-guard/  bash-guard/   # migrated one per batch, behavior unchanged
-    goal-mode/             # Batch 3: own agent_before_settle handler (v3), wireWatchdog deleted
+    goal-mode/             # dropped: NOT migrated; goal-mode stays in its original location
     tmux-subagent/
   pnpm-workspace.yaml
 ```
@@ -71,10 +71,11 @@ pi-kit/
 - [x] 3b-1: full close-out (fold markers, cards, streak/mistake accounting) unified in `closeDecisionWindow`; outcome computed ONCE up front (`resolvedOutcome`: boundary `event.outcome === "aborted"` + pending messages + window flags — never `ctx.isIdle()` at the boundary, where the session reads busy through the whole dispatch) and the same value drives both the close drafts and the continuation decision; boundary is the primary closer for every outcome (stop answers reach it with the watchdog already soft-stopped — the window gate only, not liveness), `onAgentSettled` only closes when the boundary never ran (aborted runs) plus re-arm; mistake scan reads the session branch (`lastAssistantTextFromBranch`), not the settled payload. Regression test: aborted boundary supersedes a continue answer (superseded card + fold marker, no continuation). 154/154 tests pass. Env guard also sanitizes `PI_WATCHDOG_PIDFILE` so sub-agent test runs cannot fire the operator's ON_STOP chain (verifier exit-98 root cause)
 - [x] 3b-2: the countdown lives IN the `agent_before_settle` handler (`countdown.ts runCountdown`): polls every 250ms, holds on editor text / key activity (deadline shifts, bounded by MAX_HOLD_MS = 60s), cancels instantly on a raw ESC byte (no stray nudge draft — host abort-suppression is only the backstop), spends the maxNudges budget (cap → auto-stop, `continue: false`-shaped: just no continuation), asks the external check in-band, then appends the nudge entry (`DECISION_MESSAGE_TYPE`, `details.exchangeId`) + `continue: true`. An external continue answer becomes a continuation-type entry (no window, folding keeps it whole) — the out-of-band `sendExternalContinuation` send is gone too
 - [x] 3b-3: deleted `sendDecision`'s `sendMessage({triggerTurn:true, deliverAs:"steer"})`, `armCountdown`/`fireNudge`/`startTicker`/`waitingForIdle`, the `agent_settled` re-arm, and the state fields `timer`/`ticker`/`waitingForIdle`; `agent_settled` is now only the fallback closer for runs that skip the boundary (aborted) plus proactive-stop bookkeeping. Status phases: pause-before-counting (`currentPhase` checks paused flags first, the hold keeps the deadline set). Test cadence reworked: one settle call = run end + in-boundary countdown (+ nudge); the mock's `awaitHandler` advances the fake clock while a boundary handler blocks, mirroring the real event loop
-- [ ] keep unchanged: decision turns (`tool_call` gate), folding, decision cards, proactive-stop cards, tmux `PI_WATCHDOG_ON_STOP`, `/watchdog on` enabler
+- [x] keep unchanged: decision turns (`tool_call` gate), folding, decision cards, proactive-stop cards, tmux `PI_WATCHDOG_ON_STOP`, `/watchdog on` enabler (verified in real pi 1.9.0; see `docs/ai-context/handovers/watchdog/20261211-watchdog-real-pi-load-test.md`)
 
-### Batch 4 — goal-mode decoupling
-- [ ] migrate goal-mode; v2 plan was contracts-typed bus events; v3 plan: goal-mode registers its own `agent_before_settle` handler (own ledger + own maxSends), `wireWatchdog` deleted
+### Batch 4 — goal-mode: NOT migrating (dropped)
+- [x] decided: goal-mode stays where it is; it will NOT be migrated into pi-kit (v2/v3 goal-mode plans are dropped)
+- [x] ~~migrate goal-mode; v2 plan was contracts-typed bus events; v3 plan: goal-mode registers its own `agent_before_settle` handler (own ledger + own maxSends), `wireWatchdog` deleted~~
 
 ### Batch 5+ — remaining packages, one per batch
 - [ ] run-limit → commit-guard → bash-guard → tmux-subagent → the two observability packages
