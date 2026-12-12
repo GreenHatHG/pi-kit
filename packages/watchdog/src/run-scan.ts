@@ -1,4 +1,3 @@
-import type { AgentSettledEvent } from "@earendil-works/pi-coding-agent";
 import { DECISION_CONTINUE, type Decision } from "./constants.ts";
 import type { DecisionCardData } from "./decision-card.ts";
 import { isRecord } from "./utils.ts";
@@ -39,12 +38,7 @@ export function runError(messages: unknown): string | undefined {
 	return undefined;
 }
 
-export function settledMessages(event: AgentSettledEvent | unknown): unknown {
-	if (isRecord(event) && Array.isArray(event.messages)) return event.messages;
-	return event;
-}
-
-export function lastAssistantText(messages: unknown): string | undefined {
+function lastAssistantText(messages: unknown): string | undefined {
 	if (!Array.isArray(messages)) return undefined;
 	for (let i = messages.length - 1; i >= 0; i -= 1) {
 		const msg = messages[i] as { role?: unknown; content?: unknown } | undefined;

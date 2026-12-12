@@ -27,7 +27,7 @@ export function registerWatchdogCommand() {
 						ctx.ui.notify("watchdog: not running", "info");
 						break;
 					}
-						state.mode = "once";
+					state.mode = "once";
 					teardown(ctx);
 					publishStopped("manual");
 					ctx.ui.notify("watchdog: monitoring stopped", "info");
@@ -59,7 +59,7 @@ export function registerWatchdogCommand() {
 				}
 
 				default: {
-						const config = parseConfig(args);
+					const config = parseConfig(args);
 					const cfg = config.ok ? config : undefined;
 					if (args.trim() && !config.ok) {
 						ctx.ui.notify(

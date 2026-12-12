@@ -1,4 +1,4 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { ACTIVITY_GRACE_MS, STATUS_KEY, WATCHDOG_STOPPED_EVENT } from "./constants.ts";
 import { getDecisionWindow, getPi, isRunning, isSuspended, state } from "./state.ts";
 
@@ -37,7 +37,7 @@ export function publishStopped(reason: "max-reached" | "manual" | "ai-stop", sus
 
 export function editorHasText(ctx: ExtensionContext): boolean {
 	try {
-		const text = (ctx.ui as any).getEditorText?.();
+		const text = (ctx.ui as Partial<ExtensionUIContext>).getEditorText?.();
 		return typeof text === "string" && text.trim().length > 0;
 	} catch {
 		return false;
@@ -61,13 +61,13 @@ export function ctxAlive(ctx: ExtensionContext): boolean {
 	}
 }
 
-export function fg(ctx: ExtensionContext, color: "accent" | "dim" | "muted", text: string): string {
-	const theme = (ctx.ui as any).theme;
+function fg(ctx: ExtensionContext, color: "accent" | "dim" | "muted", text: string): string {
+	const theme = (ctx.ui as Partial<ExtensionUIContext>).theme;
 	return theme?.fg ? theme.fg(color, text) : text;
 }
 
 /** What the watchdog is doing right now; one value for both the status bar and /watchdog status. */
-export type WatchdogPhase =
+type WatchdogPhase =
 	| { kind: "suspended" }
 	| { kind: "interrupted" }
 	| { kind: "counting"; remainingSeconds: number }

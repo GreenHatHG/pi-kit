@@ -2,7 +2,7 @@
 // keep: watchdog_decide only puts it to sleep; the user's next message resumes it.
 export type WatchdogMode = "once" | "keep";
 
-export interface ModePolicy {
+interface ModePolicy {
 	sleepsOnAiStop: boolean;
 	resumesOnUserMessage: boolean;
 	startNotice: string;

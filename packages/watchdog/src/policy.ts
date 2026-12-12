@@ -269,7 +269,6 @@ export async function onBeforeSettle(
 	};
 }
 
-
 export function askExternalCheck(): ExternalCheckAnswer | undefined {
 	// EventEmitter drops handler return values, so the `answer` slot on the payload is the only
 	// channel a synchronous listener can reply through.
@@ -282,7 +281,6 @@ export function askExternalCheck(): ExternalCheckAnswer | undefined {
 	const message = (answer as { message?: unknown }).message;
 	return { decision, message: typeof message === "string" && message.trim() ? message : undefined };
 }
-
 
 export function recordProactiveStop(stop: PendingProactiveStop) {
 	getPi().appendEntry<DecisionCardData>(DECISION_ENTRY_TYPE, {

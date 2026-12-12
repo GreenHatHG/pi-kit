@@ -4,7 +4,7 @@
  */
 import { vi } from "vitest";
 
-export type Handler = (event: any, ctx: any) => Promise<any>;
+type Handler = (event: any, ctx: any) => Promise<any>;
 
 export function createMockRuntime() {
 	const handlers = new Map<string, Handler[]>();

@@ -1,4 +1,4 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import {
 	continuationText,
 	DECISION_MESSAGE,
@@ -92,7 +92,7 @@ export function resumeWatchdog(ctx: ExtensionContext) {
 
 export function ensureTerminalInputListener(ctx: ExtensionContext) {
 	if (unsubTerminalInput()) return;
-	const ui = ctx.ui as any;
+	const ui = ctx.ui as Partial<ExtensionUIContext>;
 	if (typeof ui.onTerminalInput !== "function") return;
 	setUnsubTerminalInput(
 		ui.onTerminalInput((data: string) => {
@@ -176,7 +176,7 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function openDecisionWindow(): string {
+function openDecisionWindow(): string {
 	const exchangeId = createExchangeId();
 	setDecisionWindow({ exchangeId });
 	const prevMistake = lastMistake();
