@@ -7,8 +7,8 @@ import { getExpandedCardIds, getExpandedHintIds } from "./expanded.ts";
 export interface DecisionCardData {
 	exchangeId: string;
 	outcome: "continue" | "stop" | "superseded" | "failed" | "empty";
-	reply?: string;
-	decision?: "done" | "wait_user";
+	reply?: string | undefined;
+	decision?: "done" | "wait_user" | undefined;
 	suspended?: boolean;
 	emptyStreak?: number;
 	proactive?: boolean;

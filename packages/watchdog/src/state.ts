@@ -2,22 +2,22 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { DEFAULT_MAX_NUDGES, DEFAULT_TIMEOUT_SECONDS, type Decision, type StopDecision } from "./constants.ts";
 import type { WatchdogMode } from "./mode.ts";
 
-export interface DecisionWindow {
+interface DecisionWindow {
 	exchangeId: string;
 	decision?: Decision;
-	note?: string;
+	note?: string | undefined;
 	aborted?: boolean;
 	userInterjected?: boolean;
 	failed?: boolean;
-	failureMessage?: string;
+	failureMessage?: string | undefined;
 	mistake?: string;
 	// Captured at stop time, not read at settle: a user message landing between the two resumes us.
 	suspended?: boolean;
 }
 
-export type WatchdogStatus = "running" | "suspended" | "stopped";
+type WatchdogStatus = "running" | "suspended" | "stopped";
 
-export interface WatchdogState {
+interface WatchdogState {
 	status: WatchdogStatus;
 	mode: WatchdogMode;
 	timeoutMs: number;
@@ -38,7 +38,7 @@ export interface PendingProactiveStop {
 	toolCallId: string;
 	suspended: boolean;
 	decision: StopDecision;
-	reply?: string;
+	reply?: string | undefined;
 	nudgeCount: number;
 }
 

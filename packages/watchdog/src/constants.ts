@@ -48,7 +48,7 @@ export type Decision = typeof DECISION_CONTINUE | typeof DECISION_DONE | typeof 
 export type StopDecision = typeof DECISION_DONE | typeof DECISION_WAIT_USER;
 export const DECISIONS: readonly Decision[] = [DECISION_CONTINUE, DECISION_DONE, DECISION_WAIT_USER];
 
-export const DECISION_CHOICES = DECISIONS.map((value) => `"${value}"`).join(" | ");
+const DECISION_CHOICES = DECISIONS.map((value) => `"${value}"`).join(" | ");
 
 export const TOOL_DESCRIPTION =
 	`Answer a watchdog check, or end the turn early.\n` +
@@ -92,7 +92,7 @@ export const WATCHDOG_STOPPED_EVENT = "watchdog:stopped";
 
 export interface ExternalCheckAnswer {
 	decision: "continue" | "done";
-	message?: string;
+	message?: string | undefined;
 }
 
 export interface ExternalCheckEvent {

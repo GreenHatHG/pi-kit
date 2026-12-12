@@ -4,8 +4,14 @@ import { DEFAULT_TIMEOUT_SECONDS } from "./constants.ts";
 // max=N            nudge at most N times
 // message=text     extra order, glued after the fixed trigger line (never replaces it)
 // mode=once|keep   keep means watchdog_decide only pauses, and the next user message resumes
-export type ParsedConfig =
-	| { ok: true; timeoutSeconds: number; maxNudges?: number; message?: string; keepAlive: boolean }
+type ParsedConfig =
+	| {
+			ok: true;
+			timeoutSeconds: number;
+			maxNudges?: number | undefined;
+			message?: string | undefined;
+			keepAlive: boolean;
+	  }
 	| { ok: false; error: string };
 
 const KNOWN_KEYS = "timeout/max/message/mode";
@@ -19,6 +25,7 @@ export function parseConfig(raw: string): ParsedConfig {
 	let message: string | undefined;
 	for (let i = 0; i < tokens.length; i++) {
 		const token = tokens[i];
+		if (token === undefined) break;
 		const eq = token.indexOf("=");
 		if (eq <= 0) return { ok: false, error: `Unknown arg "${token}" (only key=value, supports ${KNOWN_KEYS})` };
 		const key = token.slice(0, eq);
