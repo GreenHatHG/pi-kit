@@ -1,6 +1,6 @@
 # pi-kit Migration & Refactor Plan
 
-> Status: design settled, Batch 1+2 done. **Superseded in part by v3.1 (2026-12-05)**: cross-plugin coordination moves to pi ≥0.87.0's `agent_before_settle` boundary, and the watchdog's countdown lives INSIDE the boundary handler (host awaits it; no revival send on `agent_settled`). Requires the pi 0.85.x → 0.87.1 upgrade first. See `docs/ai-context/handovers/20261120-watchdog-cross-plugin-coordination-redesign.md`.
+> Status: design settled, Batch 1+2 done. **Superseded in part by v3.1 (2026-12-05)**: cross-plugin coordination moves to pi ≥0.87.0's `agent_before_settle` boundary, and the watchdog's countdown lives INSIDE the boundary handler (host awaits it; no revival send on `agent_settled`). Requires the pi 0.85.x → 0.87.1 upgrade first. See `docs/ai-context/handovers/watchdog/20261120-watchdog-cross-plugin-coordination-redesign.md`.
 > Generated this session, after the grill process (Q1–Q7) plus the advisor-review REDIRECT corrections.
 
 ## 1. Settled Decisions

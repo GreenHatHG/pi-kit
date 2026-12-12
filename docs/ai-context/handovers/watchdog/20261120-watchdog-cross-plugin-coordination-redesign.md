@@ -1,8 +1,9 @@
 ---
 created_at: 2026-11-20
-updated_at: 2026-12-05
+updated_at: 2026-12-11
 topic: watchdog-cross-plugin-coordination-redesign
-status: decision-only
+status: resolved
+verified_at: 2026-12-11 (real pi 1.9.0 load test of the pi-kit packages/watchdog copy — see 20261211-watchdog-real-pi-load-test.md)
 affected_modules: [packages/watchdog, pi-extension-goal-mode, pi-extension-tmux-subagent, pi-kitmux, pi-extension-run-limit, pi-vcc, packages/contracts]
 tags: [watchdog, coordination, agent_before_settle, agent_settled, done-gate, veto, decoupling, race, event-loop, pi-0.87, in-boundary-countdown, v3.1]
 ---
