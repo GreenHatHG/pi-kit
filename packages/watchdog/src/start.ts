@@ -6,7 +6,6 @@ import { hasMessages } from "./run-scan.ts";
 import { isToolRegistered, setActiveCtx, setLastMistake, setOnStopFired, setToolRegistered, state } from "./state.ts";
 import { publishState, renderStatus } from "./status.ts";
 
-/** Start watching: register the tool on first use, reset settings, then arm or wait. */
 export function startWatchdog(
 	ctx: ExtensionContext,
 	timeoutSeconds: number,
@@ -15,16 +14,13 @@ export function startWatchdog(
 	keepAlive = false,
 	restored = false,
 ) {
-	// Register the tool on first start only: sessions without monitoring don't send it, saving tokens.
-	// Once registered we never remove it, so the tools list stays stable for the prompt cache.
+	// Register once and never remove: the tools list must stay stable for the prompt cache.
 	if (!isToolRegistered()) {
 		setToolRegistered(true);
 		registerDecideTool();
 	}
-	// Allow a restart while running: reset settings and counters.
-	// Skip the brief running=false on purpose, so integrations don't think we finished and ring a bell.
-	// Pass the current ctx: after session replacement activeCtx is the stale previous-session context.
-	// Restarting: stop hard, and don't tell others we stopped (the run keeps going).
+	// Restarting: stop hard and don't tell others (the run keeps going); skip the brief
+	// running=false blip so integrations don't read it as finished.
 	teardown(ctx, true, false);
 	state.mode = modeFromKeepAlive(keepAlive);
 	state.status = "running";
@@ -32,17 +28,14 @@ export function startWatchdog(
 	state.message = message;
 	if (maxNudges !== undefined) state.maxNudges = maxNudges;
 	state.nudgeCount = 0;
-	setOnStopFired(false); // A fresh run may fire the stop hook once again.
-	setLastMistake(undefined); // a fresh run starts clean; a stale note would misname its first check
+	setOnStopFired(false);
+	setLastMistake(undefined);
 	setActiveCtx(ctx);
 	ensureTerminalInputListener(ctx);
-	// Paint the initial status line even while idle (⏱▶): the old ticker did this every second.
 	renderStatus(ctx);
 
-	// v3.1: no timer to arm here — the countdown runs in the agent_before_settle boundary, which only
-	// fires after a real run ends. A brand-new session has no work turn behind it anyway. A restored
-	// one (resume/fork) does carry old history, but none of it is real work, so the boundary skips its
-	// first idle spell too (state.restored); the notice keeps that visible to the user.
+	// v3.1: no timer to arm — the countdown runs in the agent_before_settle boundary, which only
+	// fires after a real run ends. A restored session (resume/fork) skips its first idle spell too.
 	state.restored = restored;
 	if (restored) {
 		ctx.ui.notify(

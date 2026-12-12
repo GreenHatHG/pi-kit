@@ -38,47 +38,30 @@ import {
 import { publishState, renderStatus } from "./status.ts";
 
 export default function (extensionApi: ExtensionAPI) {
-	// The state carrier is process-global (see state.ts), so a factory run — a new session in pi, or a
-	// fresh module graph in tests — must reset it to what a brand-new module graph used to hold.
 	resetGlobalsForNewSession();
 	setPi(extensionApi);
-	// pi re-runs this factory for every new session but keeps the module cached, so clear the flag here.
-	// Left alone it would carry the previous session's registration into this one, whose tool table is empty,
-	// and startWatchdog would skip registerDecideTool, leaving the AI without watchdog_decide.
+	// The factory re-runs per session but jiti keeps the module cached; a stale flag would skip
+	// registerDecideTool in a session whose tool table is empty.
 	setToolRegistered(false);
 	setEmptyStreak(0);
 	setSilentStopWarned(false);
-	// Same reason: a stop whose run never settled must not follow us into the new session.
 	setPendingProactiveStop(null);
 
-	// Must run now, not at start: resuming a session replays saved nudge messages, and a missing renderer would show their raw text.
+	// Register at factory time: a resumed session replays saved nudge messages, and a missing
+	// renderer would show their raw text.
 	registerDecisionCardRenderers(getPi());
-	// Both types of a check keep one open state per exchange by entry id, so they reset on a new run.
 	getExpandedHintIds().clear();
 	getExpandedCardIds().clear();
 
-	// ---- Every hook we listen to, in lifecycle order. ----
-
-	// Before each model call: fold old decision exchanges out of the request view only.
 	registerWatchdogContextFolding(getPi());
-	// Session opens: start from PI_WATCHDOG when it is set.
 	getPi().on("session_start", onSessionStart);
 
-	// User sends a real message: wake a paused run and clear the ESC stop.
 	getPi().on("input", onInput);
 	getPi().on("agent_start", onAgentStart);
-	// During a decision turn: block every tool except watchdog_decide.
 	getPi().on("tool_call", onToolCall);
-	// A user message saved mid-check: the check is void, the user is in charge now.
 	getPi().on("message_end", onMessageEnd);
-	// A run ends: remember if the user pressed ESC.
 	getPi().on("agent_end", onAgentEnd);
-	// The actionable settle boundary: the PRIMARY closer for every decision-window outcome (v3.1). A
-	// "continue" answer becomes the in-band continuation (entry draft + continue:true); every other
-	// outcome closes here too, as fold-marker + card drafts. Registered before the settled listeners:
-	// onAgentSettled only closes what the boundary never saw (aborted runs) and re-arms the countdown.
 	getPi().on("agent_before_settle", onBeforeSettle);
-	// Run fully settled: write a proactive stop's card and fold marker, close the decision turn, re-arm.
 	getPi().on("agent_settled", onAgentSettled);
 	getPi().on("agent_settled", onProactiveStopSettled);
 	getPi().on("session_shutdown", onSessionShutdown);
@@ -87,32 +70,21 @@ export default function (extensionApi: ExtensionAPI) {
 	registerWatchdogCommand();
 }
 
-// ---------- what each hook does ----------
-
-/** A run started: stop counting and forget any pause. */
 function onAgentStart(_event: AgentStartEvent, ctx: ExtensionContext) {
 	if (!isRunning()) return;
 	setActiveCtx(ctx);
 	state.pausedByInput = false;
 	state.pausedByActivity = false;
-	setSilentStopWarned(false); // A new run gets its own one warn.
-	// Don't clear `interrupted` here: a run can be started by another extension, so only a real user message clears it.
+	setSilentStopWarned(false);
+	// Only a real user message clears it: another extension can start a run.
 	clearCountdown();
 	renderStatus(ctx);
 }
 
-/**
- * A run ended: flag a user stop from the "aborted" stopReason (ESC, or another extension's abort).
- *
- * Our own paths never land here as a stop any more: the tool ends its turn with `terminate: true`, so no
- * abort is fired and no synthesized "request ended" row is written. A stop answer also clears `running`
- * before the run ends, which the guard below reads.
- */
 function onAgentEnd(event: AgentEndEvent, ctx: ExtensionContext) {
 	const decisionWindow = getDecisionWindow();
 	if (isRunning() && decisionWindow !== null) {
-		// Pi may retry a run internally, so read the newest decision from every agent_end; the
-		// final one before agent_settled decides whether the check really failed.
+		// Pi may retry a run internally: the final agent_end before agent_settled decides.
 		const error = runError(event.messages);
 		decisionWindow.failed = error !== undefined;
 		decisionWindow.failureMessage = error;
@@ -133,20 +105,12 @@ function onAgentEnd(event: AgentEndEvent, ctx: ExtensionContext) {
 			);
 		}
 	}
-	renderStatus(ctx); // Show ⏱⏹ now, not after agent_settled.
+	renderStatus(ctx);
 	publishState();
 }
 
-/**
- * Write down a real user message that landed inside a check turn.
- *
- * pi hands us the message, not the app message, so this is where we can see it: no customType, no
- * watchdog marker, just a plain user row. Two things follow from it. The run really is still ours —
- * a nudge is queued as `steer`, which pi delivers without ending the run — so `hasPendingMessages`
- * reads false by the time the turn settles and cannot be asked. And the user is now ahead of us: the
- * answer being computed is about a request they have already moved past, so the check must fold as
- * `superseded` instead of sending a continuation on top of their message.
- */
+// A nudge is queued as `steer`, which pi delivers without ending the run, so hasPendingMessages
+// reads false by settle time — this user-row scan is the only interjection signal.
 function onMessageEnd(event: MessageEndEvent) {
 	const decisionWindow = getDecisionWindow();
 	if (decisionWindow === null) return;
@@ -154,12 +118,6 @@ function onMessageEnd(event: MessageEndEvent) {
 	decisionWindow.userInterjected = true;
 }
 
-/**
- * Record an AI stop taken outside a check turn. Held until the run settles because both halves of the
- * record belong after the wrap-up: the history card describes a finished stop, and the fold marker has
- * to be the last row of the turn it closes. Writing them here, not inside the tool, is what keeps the
- * AI's closing text inside the folded range instead of leaving it in every later request.
- */
 function onProactiveStopSettled(_event: AgentSettledEvent) {
 	const stop = getPendingProactiveStop();
 	setPendingProactiveStop(null);
@@ -168,7 +126,6 @@ function onProactiveStopSettled(_event: AgentSettledEvent) {
 	markProactiveStop(stop);
 }
 
-/** A real user message wakes a paused keep-mode run and clears the ESC stop; extension messages are our own nudges, so skip them. */
 function onInput(event: InputEvent, ctx: ExtensionContext) {
 	if (event.source === "extension") return;
 	if (isRunning() && state.interrupted) {
@@ -180,13 +137,11 @@ function onInput(event: InputEvent, ctx: ExtensionContext) {
 	}
 }
 
-/** Session closing: clean up. A reload just rebinds extensions, so don't broadcast a fake stop. */
 function onSessionShutdown(event: SessionShutdownEvent, ctx: ExtensionContext) {
 	setDecisionWindow(null);
 	setPendingProactiveStop(null);
 	// Session is going away, so stop hard; on reload keep quiet, others just get rebound.
 	teardown(ctx, true, event.reason !== "reload");
-	// Session replacement (/clear, /resume, /fork) makes this ctx stale before the next session_start.
-	// Drop it so no later fallback (e.g. teardown without a ctx) can touch the dead context.
+	// Session replacement makes this ctx stale before the next session_start.
 	setActiveCtx(null);
 }

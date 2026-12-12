@@ -19,7 +19,7 @@ export function createMockRuntime() {
 	const customMessages: { customType: string; content: any; display: boolean; details: any; options: any }[] = [];
 	// CustomEntry rows written by appendEntry; never go to the LLM.
 	const entries: { customType: string; data: any }[] = [];
-	// Alias: runBeforeSettle below shadows "entries" with its own accumulator.
+	// runBeforeSettle below shadows this "entries" with its own accumulator.
 	const allEntries = entries;
 	// Renderers from registerEntryRenderer, used by decision-card render checks.
 	const entryRenderers = new Map<string, (entry: any, options: any, theme: any) => any>();

@@ -5,7 +5,6 @@ import { startWatchdog } from "./start.ts";
 import { getPi, isRunning, isSuspended, setActiveCtx, state } from "./state.ts";
 import { currentPhase, phaseText, publishStopped } from "./status.ts";
 
-/** Register the /watchdog command: start, stop, or show status. */
 export function registerWatchdogCommand() {
 	getPi().registerCommand("watchdog", {
 		description:
@@ -28,8 +27,7 @@ export function registerWatchdogCommand() {
 						ctx.ui.notify("watchdog: not running", "info");
 						break;
 					}
-					// stop always fully stops; pausing is only done by the AI stopping in keep mode.
-					state.mode = "once";
+						state.mode = "once";
 					teardown(ctx);
 					publishStopped("manual");
 					ctx.ui.notify("watchdog: monitoring stopped", "info");
@@ -61,8 +59,7 @@ export function registerWatchdogCommand() {
 				}
 
 				default: {
-					// Same parser as the env var: strict key=value, and bad args show usage instead of silently becoming text.
-					const config = parseConfig(args);
+						const config = parseConfig(args);
 					const cfg = config.ok ? config : undefined;
 					if (args.trim() && !config.ok) {
 						ctx.ui.notify(
@@ -74,7 +71,7 @@ export function registerWatchdogCommand() {
 					startWatchdog(
 						ctx,
 						cfg?.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS,
-						cfg?.message ?? "", // Extra instruction; empty when unset, so no stale value carries over.
+						cfg?.message ?? "",
 						cfg?.maxNudges,
 						cfg?.keepAlive ?? false,
 					);

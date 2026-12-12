@@ -1,4 +1,3 @@
-// Re-export shim: the stop contracts now live in policy.ts.
 export { markProactiveStop, recordProactiveStop } from "./policy.ts";
 
 import { Text } from "@earendil-works/pi-tui";
@@ -22,11 +21,6 @@ import { stopWatchdog } from "./policy.ts";
 import { turnCarriesText } from "./run-scan.ts";
 import { getDecisionWindow, getPi, isRunning, isSilentStopWarned, isSuspended, setSilentStopWarned } from "./state.ts";
 
-/**
- * The one tool: answer a check, or stop on your own. Called from the check turn for all three answers, and
- * from a normal work turn with "done"/"wait_user" for a proactive stop (a proactive "continue" says nothing).
- * Registered once by startWatchdog; pi lets us register after startup.
- */
 export function registerDecideTool() {
 	getPi().registerTool({
 		name: TOOL_NAME,
@@ -40,8 +34,6 @@ export function registerDecideTool() {
 				Type.Literal(DECISION_DONE),
 				Type.Literal(DECISION_WAIT_USER),
 			]),
-			// The description carries the one-line rule: it rides along with every request, so the model sees
-			// it without paying an example round trip. The 200-char slice is only a backstop.
 			note: Type.Optional(
 				Type.String({
 					description:
@@ -50,14 +42,14 @@ export function registerDecideTool() {
 				}),
 			),
 		}),
-		// The card already shows the content, so render nothing; a zero-line Text with renderShell "self" keeps the call/result lines blank.
+		// A zero-line Text with renderShell "self" keeps the call/result lines blank; returning null
+		// crashes pi's TUI (MouseRegion.render → null.render).
 		renderShell: "self",
 		renderCall: () => new Text("", 0, 0),
 		renderResult: () => new Text("", 0, 0),
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const decision = params?.decision as Decision | undefined;
 			const note = typeof params?.note === "string" ? params.note.slice(0, DECISION_NOTE_MAX_CHARS) : undefined;
-			// Nothing to answer or stop when monitoring is off; a second call in one turn lands here too.
 			if (!isRunning()) {
 				return {
 					content: [
@@ -71,12 +63,11 @@ export function registerDecideTool() {
 					details: {},
 				};
 			}
-			// The check turn is open: this call is the answer. Guarded rather than trusted: pi validates the
-			// schema before execute, but the check turn runs with every other tool blocked, so a payload that
-			// slipped through must not be silently read as "no answer".
+			// Guarded, not trusted: a payload that slipped past validation must not read as "no answer"
+			// in a turn where every other tool is blocked.
 			const decisionWindow = getDecisionWindow();
 			if (decisionWindow !== null) {
-				const window = decisionWindow; // keep the window we answered, even if a later send clears it
+				const window = decisionWindow; // shadows the DOM-ish global; the answered window, even if a later send clears it
 				if (decision === undefined || !DECISIONS.includes(decision)) {
 					// Throw, not return isError: pi only marks a result as an error when execute() throws, and the
 					// model has to see this as a failure it can fix inside the same check turn.
@@ -89,16 +80,10 @@ export function registerDecideTool() {
 				window.decision = decision;
 				window.note = note;
 				if (decision === DECISION_CONTINUE) {
-					// Work remains: end this turn on the tool result, onAgentSettled sends the continuation. Ending
-					// the turn with terminate is what keeps the model from starting the work inside the check turn;
-					// it is not an abort, so no "request ended" row appears and the answer cannot read as a user ESC.
 					return { content: [{ type: "text", text: "Continuing in the next turn." }], details: {}, terminate: true };
 				}
-				// "done" / "wait_user": the check ends the watchdog's interest; the card and fold marker drop in agent_settled.
 				return stopWatchdog(toolCallId, decision, note, ctx);
 			}
-
-			// No check turn: the AI is closing out on its own. "continue" has nothing to answer here.
 			if (decision === DECISION_CONTINUE) {
 				throw new Error(NOT_IN_CHECK_TURN_NOTE);
 			}
@@ -107,7 +92,6 @@ export function registerDecideTool() {
 					`${BAD_DECISION_NOTE} Here, outside a check, only "${DECISION_DONE}" and "${DECISION_WAIT_USER}" do anything.`,
 				);
 			}
-			// A silent proactive stop reads as "conclusion left in a tool result"; nudge once, then fail open.
 			if (!isSilentStopWarned() && !turnCarriesText(toolCallId, ctx)) {
 				setSilentStopWarned(true);
 				throw new Error(UNDELIVERED_STOP_NOTE);

@@ -1,6 +1,3 @@
-/**
- * Restored sessions (resume/fork) have old history but no work yet in this process, so wait like an empty session.
- */
 export function isRestoredReason(reason: string | undefined): boolean {
 	return reason === "resume" || reason === "fork";
 }

@@ -80,21 +80,16 @@ export function onToolCall(event: ToolCallEvent): ToolCallEventResult | undefine
 }
 
 /**
- * Close the decision turn at the settle boundary (v3.1): the boundary is the primary closer for every
- * outcome. An answered "continue" becomes the in-band continuation (entry draft + `continue: true`); a
- * stop, superseded, failed or empty check closes with its fold marker and history card as entry drafts.
- * onAgentSettled stays only as the fallback closer for runs that never reach the boundary (real pi skips
- * it when a run was aborted) plus the countdown re-arm.
- *
- * The turn was cut short by pi, not by us: the tool result carries `terminate: true`, so pi skips the
- * follow-up model call and no abort is fired. Nothing here has to clean up after a phantom row.
+ * Close the decision turn at the settle boundary (v3.1): an answered "continue" becomes the in-band
+ * continuation (entry draft + `continue: true`); every other outcome closes with its fold marker and
+ * history card as entry drafts. onAgentSettled stays only as the fallback closer for runs that never
+ * reach the boundary (real pi skips it when a run was aborted).
  */
 export async function onAgentSettled(_event: AgentSettledEvent, ctx: ExtensionContext) {
 	const window = getDecisionWindow();
 	if (window !== null) {
 		// Fallback close for runs that never reached the boundary (real pi skips it when a run was
-		// aborted): here the session IS idle, so the idle check applies again — it is the superseded
-		// signal this path lost when the boundary took over.
+		// aborted): here the session IS idle, so the idle check applies again.
 		closeDecisionWindow(
 			window,
 			resolvedOutcome(
@@ -108,20 +103,18 @@ export async function onAgentSettled(_event: AgentSettledEvent, ctx: ExtensionCo
 		);
 	}
 	setActiveCtx(ctx);
-	// No re-arm here (v3.1): the countdown lives in the boundary handler. This settled hook is only the
-	// fallback closer for runs that never reached it (aborted runs skip the boundary in real pi) — and
-	// after an aborted run the interrupted flag correctly suppresses the next countdown on its own.
+	// No re-arm here (v3.1): the countdown lives in the boundary handler; after an aborted run the
+	// interrupted flag suppresses the next countdown on its own.
 }
 
 /**
- * What ended the decision turn, computed ONCE from every signal: the boundary's run outcome (aborted =
- * ESC), pending messages, and the window flags. Both the close-out drafts and the continuation decision
- * must read the same value — computing superseded after the close-out (the first 3b-1 draft) let an
+ * What ended the decision turn, computed ONCE from every signal. Both the close-out drafts and the
+ * continuation decision must read the same value — computing superseded after the close-out let an
  * aborted boundary record a "continue" card with no fold marker and a wrongly reset streak.
  *
- * `checkIdle` is the ctx.isIdle() read, passed in because the two paths disagree on it: at the boundary
- * the run is still active (idle is false for the WHOLE dispatch, so reading it there would void every
- * clean close), while the settled fallback runs after the session went idle, where it is meaningful.
+ * `checkIdle` is passed in because the two paths disagree on it: at the boundary the run is still
+ * active (idle is false for the WHOLE dispatch), while the settled fallback runs after the session
+ * went idle, where it is meaningful.
  */
 function resolvedOutcome(
 	window: NonNullable<ReturnType<typeof getDecisionWindow>>,
@@ -140,13 +133,10 @@ function resolvedOutcome(
 
 /**
  * Close an open decision window and return what the boundary should commit. Shared by the boundary
- * handler (primary) and onAgentSettled (fallback): one close-out, so cards, fold markers and streak
- * accounting cannot drift between the two paths. `outcome` is computed by the caller via
- * resolvedOutcome() BEFORE this runs — drafts and continuation both follow that one value.
- *
- * `asDrafts` selects the channel: true → entry drafts the caller returns from `agent_before_settle`
- * (committed by pi in order, continuation last); false → direct `pi.sendMessage`/`appendEntry` calls
- * from `agent_settled`, where the boundary never fired and the run is already over.
+ * handler (primary) and onAgentSettled (fallback), so cards, fold markers and streak accounting cannot
+ * drift between the two paths. `outcome` is computed by the caller via resolvedOutcome() BEFORE this
+ * runs. `asDrafts` selects the channel: true → entry drafts returned from `agent_before_settle`; false →
+ * direct sendMessage/appendEntry from `agent_settled`, where the boundary never fired.
  */
 function closeDecisionWindow(
 	window: NonNullable<ReturnType<typeof getDecisionWindow>>,
@@ -162,15 +152,13 @@ function closeDecisionWindow(
 	if (outcome === "continue") {
 		setEmptyStreak(0); // an answered check is the opposite of a silent one
 	} else {
-		// A check answered with text but no tool call is a mistake too: the model wrote its delivery into a
-		// channel the watchdog ignores, so the answer never counted. No tool_call hook fires for prose, so
-		// scan the branch: the run that just ended is the tip, its newest assistant row IS this turn's.
+		// No tool_call hook fires for prose, so scan the branch: the run that just ended is the tip, its
+		// newest assistant row IS this turn's.
 		if (outcome === "empty" && window.mistake === undefined && lastAssistantTextFromBranch(ctx) !== undefined) {
 			window.mistake = `answered with text instead of calling ${TOOL_NAME} — text is not an answer`;
 		}
-		// A mistake (wrong tool, text-only answer) rides into the next check's prompt, so the model sees what
-		// it did wrong; kept only for an empty check, or the note would outlive the exchange it explains —
-		// an answered check folds whole, so its evidence is gone and the note would dangle without a referent.
+		// The mistake is kept only for an empty check: an answered check folds whole, so the note would
+		// outlive the exchange it explains.
 		if (outcome === "empty" && window.mistake !== undefined) setLastMistake(window.mistake);
 		const marker: CustomMessageEntryDraft = {
 			type: "custom_message",
@@ -188,13 +176,11 @@ function closeDecisionWindow(
 		if (asDrafts) drafts.push(marker);
 		else getPi().sendMessage(marker, { triggerTurn: false });
 	}
-	// History record only: it gets a TUI renderer and stays for reading back, but never enters the model context.
-	// One entry per exchange. The reply is the note the AI passed to watchdog_decide; a failed check keeps the
-	// provider error, and a check where the model made a mistake says what it did instead of a blanket "no answer".
+	// The reply picks the most specific row: note, mistake, empty-note backstop, or provider error.
 	const reply =
 		window.note ?? window.mistake ?? (outcome === "empty" ? EMPTY_REPLY_NOTE : window.failureMessage || undefined);
-	// Only true silence counts toward the streak: a mistake means the check's prompt changes next time
-	// (the model sees its mistake), and failed means the provider died — neither is "the model went quiet".
+	// Only true silence counts toward the streak: a mistake changes the next prompt, and a failure is
+	// the provider dying — neither is "the model went quiet".
 	let streak: number | undefined;
 	if (outcome === "empty" && window.mistake === undefined) {
 		setEmptyStreak(getEmptyStreak() + 1);
@@ -225,25 +211,17 @@ function closeDecisionWindow(
 }
 
 /**
- * The v3.1 boundary handler — the watchdog's whole idle engine, in-band. Two roles, in one dispatch:
+ * The v3.1 boundary handler — the watchdog's whole idle engine, in-band. Two roles in one dispatch:
+ * close an open decision window (an answered "continue" becomes the continuation entry draft +
+ * `continue: true`; every other outcome becomes fold-marker + card drafts and the session settles),
+ * or run the countdown (block in-band until the idle timeout elapses, then append the nudge entry and
+ * return `continue: true` — the check turn STARTS from the boundary).
  *
- * 1. Close an open decision window (a check turn that just ended): every outcome closes here. An
- *    answered "continue" becomes the continuation entry draft + `continue: true`; stop/superseded/
- *    failed/empty become fold-marker + card drafts and the session settles.
- * 2. Run the countdown: no window open + watchdog running + the run actually ended → block in-band
- *    (the host awaits us) in the poll loop until the idle timeout elapses, then append the nudge entry
- *    and return `continue: true` — the check turn STARTS from the boundary. No out-of-band sends, no
- *    timers, no waitingForIdle: the boundary only fires when the run truly ended, so the "timer ran
- *    out while busy" race cannot exist in-band.
+ * A stop answer reaches the close path with the watchdog already torn down, so the open window gates
+ * the close, not liveness — but the COUNTDOWN only runs when the watchdog is actually running.
  *
- * A stop answer ("done"/"wait_user") reaches the close path with the watchdog already torn down
- * (stopWatchdog soft-stopped before the turn ended), so "an open decision window" gates the close, not
- * liveness — but the COUNTDOWN only runs when the watchdog is actually running.
- *
- * The superseded test cannot read ctx.isIdle() here: the run is still active for the whole boundary
- * dispatch (the session only goes idle when agent_settled fires), so the ESC/interjection signals that
- * used to ride on idle state are read from the run outcome and the window flags instead. The countdown
- * loop likewise never consults isIdle() — it owns the wait by construction.
+ * The superseded test cannot read ctx.isIdle() here (the run is still active for the whole boundary
+ * dispatch); the countdown loop likewise never consults isIdle() — it owns the wait by construction.
  */
 export async function onBeforeSettle(
 	event: AgentBeforeSettleEvent,
@@ -272,16 +250,9 @@ export async function onBeforeSettle(
 			continue: true,
 		};
 	}
-	// No decision window: a normal work turn just ended. This is where the idle countdown lives (v3.1).
 	if (!isRunning() || state.interrupted) return undefined;
-	// Run the in-band countdown; it spends the nudge budget, asks external checkers, and either opens
-	// the decision window (model check) or not (external continue). Anything other than "spend a nudge"
-	// lets the session settle (return undefined).
 	const spendNudge = await runCountdown(ctx);
 	if (!spendNudge) return undefined;
-	// The entry: appended as a draft so it lands in the transcript AND makes the next turn runnable
-	// (canContinue). An open window means a model check (nudge type, exchangeId for folding); no window
-	// means an external checker's instruction (continuation type, which folding keeps whole).
 	const exchangeId = getDecisionWindow()?.exchangeId;
 	return {
 		entries: [
@@ -298,16 +269,10 @@ export async function onBeforeSettle(
 	};
 }
 
-// ---------- external-check contract (moved from check.ts) ----------
 
-/**
- * Fire the external-check event and take the first valid answer. Handlers run synchronously inside the
- * emit, so by the time this returns every listener has had its say. A handler without a valid answer
- * just returns undefined and the built-in model check stays in charge.
- */
 export function askExternalCheck(): ExternalCheckAnswer | undefined {
-	// The answer travels in the payload: EventEmitter drops handler return values, so a writable
-	// `answer` slot on the event is the only channel a synchronous listener can reply through.
+	// EventEmitter drops handler return values, so the `answer` slot on the payload is the only
+	// channel a synchronous listener can reply through.
 	const event: ExternalCheckEvent = { nudgeCount: state.nudgeCount, maxNudges: state.maxNudges };
 	getPi().events.emit(WATCHDOG_CHECK_EVENT, event);
 	const answer = event.answer;
@@ -318,19 +283,9 @@ export function askExternalCheck(): ExternalCheckAnswer | undefined {
 	return { decision, message: typeof message === "string" && message.trim() ? message : undefined };
 }
 
-// ---------- external stop contracts (moved from decide-tool.ts) ----------
 
-/**
- * Write the history card for an AI-initiated stop taken outside a decision turn.
- *
- * A check leaves a trace on the timeline by itself (its hint, its reply, its result card). A proactive
- * stop has no check behind it, so without this row the watchdog goes quiet with nothing on screen but
- * the status bar blinking off — the user cannot tell the AI finished on purpose from the plugin dying.
- * A history record, so it stays readable in `/tree` and never enters the model context.
- */
 export function recordProactiveStop(stop: PendingProactiveStop) {
 	getPi().appendEntry<DecisionCardData>(DECISION_ENTRY_TYPE, {
-		// The card and the fold marker share one id, so a card can be read next to the range it explains.
 		exchangeId: stop.exchangeId,
 		outcome: "stop",
 		decision: stop.decision,
@@ -343,14 +298,6 @@ export function recordProactiveStop(stop: PendingProactiveStop) {
 	});
 }
 
-/**
- * Write the marker that closes a proactive stop's fold range.
- *
- * Sent after the run rather than from the tool: a `pi.sendMessage` from a running tool defers to
- * turn_end, which is too late — the wrap-up text the AI wrote after the tool call sits queued in front
- * of it, and would end up on the wrong side of the range. Written here, the marker lands last, naming
- * the tool call so folding can find the range without depending on the order it was saved in.
- */
 export function markProactiveStop(stop: PendingProactiveStop) {
 	getPi().sendMessage(
 		{
@@ -363,25 +310,13 @@ export function markProactiveStop(stop: PendingProactiveStop) {
 	);
 }
 
-/**
- * The "stop" half of the tool, shared by a check answer and a proactive stop: soft-stop, remember what it
- * was (proactive stops are recorded once the run settles, so the AI's wrap-up lands inside the folded
- * range), then end the turn with a terminating tool result.
- *
- * `terminate: true` is what `ctx.abort()` used to do here: pi skips the follow-up model call after this
- * batch, so no further moves ride along. Unlike an abort it never throws, so pi writes no synthesized
- * "request ended" row. It does not erase text the model already streamed — a tool call only runs after its
- * assistant message is complete — but that text stays inside the proactive stop's fold range either way, so
- * nothing extra is paid for keeping it.
- */
 export function stopWatchdog(
 	toolCallId: string,
 	decision: StopDecision,
 	note: string | undefined,
 	ctx: ExtensionContext,
 ): AgentToolResult<unknown> {
-	// PI_WATCHDOG_ON_STOP hook: run an external command when the AI stops the watchdog, e.g. touch an exit file or `tmux wait-for -S done` for a parent (subagent) to wait on.
-	// Once per run: a second stop (or a child process inheriting this env re-running the chain, e.g.
+	// PI_WATCHDOG_ON_STOP: once per run — a child process inheriting this env re-running the chain, e.g.
 	// a test suite spawned by a sub-agent) must not re-run it — a stale wait-for or kill-session
 	// from a repeat firing kills the wrong pane.
 	const onStop = process.env.PI_WATCHDOG_ON_STOP?.trim();
@@ -409,16 +344,10 @@ export function stopWatchdog(
 	}
 	// Soft stop: in keep mode this only pauses us until the user talks again.
 	teardown(ctx, false);
-	// Always announce "the AI declared done" — keep mode's nap is only a monitoring detail, and a
-	// consumer (e.g. a verification gate) must see the done signal even when the watchdog sleeps on.
 	publishStopped("ai-stop", isSuspended());
-	// Capture the nap now: a user message between here and agent_settled resumes us, and the card
-	// would read fresh state instead of the state the stop actually left.
 	const decisionWindow = getDecisionWindow();
 	if (decisionWindow !== null) decisionWindow.suspended = isSuspended();
 	if (decisionWindow === null) {
-		// No check turn: hold the record until the run settles. The marker has to be the last row of the turn
-		// it closes, and the card describes a stop that is over.
 		setPendingProactiveStop({
 			exchangeId: createExchangeId(),
 			toolCallId,

@@ -9,13 +9,11 @@ function emitSafely(name: string, data: unknown) {
 	} catch {}
 }
 
-/** Tell other extensions our state; agent_settled can't say we'll nudge again, so consumers should trust `running`. */
 export function publishState() {
 	emitSafely("watchdog:state", {
 		running: isRunning(),
-		// A decision window is open: a refusal that demands work (e.g. the verification gate blocking
-		// "done") would be unsatisfiable here — every tool but watchdog_decide is blocked — so consumers
-		// must let the stop through and push their demand into the continuation instead.
+		// checkTurn=true means a decision window is open: every tool but watchdog_decide is blocked,
+		// so a consumer's work-demanding refusal would be unsatisfiable — let the stop through.
 		checkTurn: getDecisionWindow() !== null,
 		suspended: isSuspended(),
 		keepAlive: state.mode === "keep",
@@ -28,11 +26,6 @@ export function publishState() {
 	});
 }
 
-/**
- * Tell other extensions the watchdog is done for good: the nudge cap was hit, /watchdog stop ran, or a
- * once-mode AI stop landed. Only full stops fire this, never a keep-mode nap — consumers should treat it
- * as "the watchdog gave up or was asked to leave", e.g. a driver loop that must not wait on us forever.
- */
 export function publishStopped(reason: "max-reached" | "manual" | "ai-stop", suspended = false) {
 	emitSafely(WATCHDOG_STOPPED_EVENT, {
 		reason,
@@ -42,7 +35,6 @@ export function publishStopped(reason: "max-reached" | "manual" | "ai-stop", sus
 	});
 }
 
-/** Unsent text in the editor means the user is typing by hand. */
 export function editorHasText(ctx: ExtensionContext): boolean {
 	try {
 		const text = (ctx.ui as any).getEditorText?.();
@@ -52,7 +44,6 @@ export function editorHasText(ctx: ExtensionContext): boolean {
 	}
 }
 
-/** Did the user press a key very recently, like picking a command or scrolling history? */
 export function userActive(): boolean {
 	return Date.now() - state.lastInputAt < ACTIVITY_GRACE_MS;
 }
@@ -70,7 +61,6 @@ export function ctxAlive(ctx: ExtensionContext): boolean {
 	}
 }
 
-/** Color text with the theme; fall back to plain text when there is no theme (tests). */
 export function fg(ctx: ExtensionContext, color: "accent" | "dim" | "muted", text: string): string {
 	const theme = (ctx.ui as any).theme;
 	return theme?.fg ? theme.fg(color, text) : text;
@@ -92,7 +82,6 @@ export type WatchdogPhase =
 export function currentPhase(): WatchdogPhase {
 	if (isSuspended()) return { kind: "suspended" };
 	if (state.interrupted) return { kind: "interrupted" };
-	// The in-boundary hold keeps the deadline set while paused, so the pause check comes first.
 	if (state.pausedByInput) return { kind: "paused-input" };
 	if (state.pausedByActivity) return { kind: "paused-activity" };
 	if (state.countdownDeadline != null) {
@@ -121,7 +110,6 @@ export function phaseText(phase: WatchdogPhase): string {
 	}
 }
 
-/** Status bar: counting `⏱23s 2/50`, paused `⏱✍ 2/50`, waiting `⏱▶ 2/50`, napping `⏱⏸ 2/50`, stopped `⏱⏹ 2/50`. */
 export function renderStatus(ctx: ExtensionContext) {
 	// A nap has running=false but still owns the status line, so don't bail out on it.
 	if (!isRunning() && !isSuspended()) return;
