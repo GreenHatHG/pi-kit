@@ -1,11 +1,12 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.5.14/schema.json",
-	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+	"$schema": "https://biomejs.dev/schemas/2.6.7/schema.json",
+	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "root": "../.." },
 	"formatter": {
 		"enabled": true,
 		"indentStyle": "tab",
 		"lineWidth": 120
 	},
+	"files": { "includes": ["**", "!**/*.md"] },
 	"javascript": {
 		"formatter": {
 			"quoteStyle": "double",
@@ -13,7 +14,14 @@
 		}
 	},
 	"linter": {
-		"enabled": true
+		"enabled": true,
+		"domains": { "types": "recommended" },
+		"rules": {
+			"nursery": {
+				"noFloatingPromises": "error",
+				"noMisusedPromises": "error"
+			}
+		}
 	},
 	"overrides": [
 		{
