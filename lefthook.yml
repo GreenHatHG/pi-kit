@@ -1,0 +1,7 @@
+# Fast lint+format gate on staged files; CI/tests stay the authoritative checks.
+pre-commit:
+  commands:
+    biome:
+      root: "packages/watchdog"
+      run: pnpm exec biome check --write --staged
+      stage_fixed: true
