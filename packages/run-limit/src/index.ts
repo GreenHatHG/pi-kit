@@ -1,32 +1,14 @@
-/**
- * Interrupt an exchange after maxrun minutes of LLM work, then steer the AI to re-examine or wrap up.
- * Work = confirmed model stream spans + exact tool spans. TTFT, idle, delegation waits, and dead
- * streams do not count. The 1s tick owns time accounting; events only maintain liveness markers.
- * pendingMs is unconfirmed inter-delta time: the next delta or stream end commits it, while a gap
- * over STALL_GAP_MS voids it. Only confirmed work and open tool spans can fire the fuse.
- * A real user message resets the exchange; at most two fires are allowed per exchange.
- */
-
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CONTROL_TOOLS, loadEnvConfig, loopText, overrunText, type RunLimitConfig, toolLoopText } from "./config";
 import { ThinkingLoopDetector } from "./loopdetect";
 import { canonicalizeArgs, hashResult, ToolLoopDetector } from "./toolloop";
 
-/** Status-bar key (only shown while a run is live and armed; never fights another extension's line). */
 const STATUS_KEY = "run-limit";
 
-/**
- * Tools that just wait on another agent (subagent, verifier, advisor); their wall time is not
- * this session's work — the delegate's own session counts itself. Without this a 10-minute
- * spawn_sub wait silently burns 10 minutes of parent fuse time.
- */
+// Delegated wall time belongs to the delegate's own session.
 const DELEGATION_TOOLS = new Set(["spawn_sub", "web_research", "verification", "advisor"]);
 
-/**
- * Sub-agent results tell the model to wait via a bash call like
- * `tmux -L pi-sub wait-for <name>-done` — that bash wall time is delegation wait too
- * (real case: a 24m29s wait fired a false overrun at 25min).
- */
+// spawn_sub returns before this later bash wait; a 24m29s wait once caused a false overrun.
 const SUBAGENT_WAIT_RE = /\btmux\s+-L\s+\S*sub\S*\s+wait-for\b/;
 
 function isDelegationWait(toolName: string, args: unknown): boolean {
@@ -38,64 +20,39 @@ function isDelegationWait(toolName: string, args: unknown): boolean {
 	return false;
 }
 
-/** tool_execution_end carries no args, so delegation-wait call ids are remembered at start. */
+// tool_execution_end carries no args, so delegation-wait call ids are remembered at start.
 const skippedToolCalls = new Set<string>();
 
-/** Messages the run-limit itself sent; they must not reset the exchange clock. */
 const OVERRUN_CUSTOM_TYPE = "run-limit-overrun";
 
-/**
- * A gap between consecutive stream deltas longer than this is a dead stream (network stall),
- * not model work: the gap's pending time is voided. Deliberately high — documented model-side
- * pauses (reasoning summaries, tool-arg generation, server prefill interference) stay counted.
- */
+// Long gaps are dead network waits, not model work. Keep this above normal reasoning/tool-arg pauses.
 const STALL_GAP_MS = 60_000;
 
-/** Timer tick. Worst-case fire latency after a crossing; short enough for a 20min fuse. */
 const TICK_MS = 1_000;
 
-/** Max fuse fires per exchange (each after maxrun of net work since the previous fire). */
 const MAX_FIRES = 2;
 
-/** Custom message type for the loop breaker's steer (loop breaker has its own latch). */
 const LOOP_CUSTOM_TYPE = "run-limit-loop";
 
-/** Custom message type for the repeated-call breaker (its own latch, same exchange semantics). */
 const TOOL_LOOP_CUSTOM_TYPE = "run-limit-tool-loop";
 
 export default function runLimitExtension(pi: ExtensionAPI): void {
 	let cfg: RunLimitConfig | undefined;
-	/** Confirmed work ms of the current exchange; null while idle (no work seen yet). */
 	let workMs: number | null = null;
-	/** Unconfirmed stream ms of the current inter-delta gap. */
 	let pendingMs = 0;
-	/** Timestamp of the last stream delta; armed stream only. */
 	let lastStreamTick: number | null = null;
-	/** Open non-delegation tool execution start time; null when no tool is open. */
 	let toolStartedAt: number | null = null;
-	/** Fires used this exchange; a real user message resets. */
 	let fires = 0;
-	/** Steers waiting for the aborted run to settle; delivered on agent_settled. */
 	const pendingSteers: Array<{ customType: string; content: string }> = [];
-	/** effective reading at the last fire; the next fire needs maxrun of net work past it. */
 	let lastFireMark = 0;
-	/** Watchdog decision window (nudge → continuation/stopped): counting is frozen, not reset. */
 	let watchdogFrozen = false;
-	/** Stuck-thinking-loop detector for the current assistant message; null while idle. */
 	let loopDetector: ThinkingLoopDetector | null = null;
-	/** Fires used by the loop breaker this exchange (its own latch, independent of the fuse). */
 	let loopFires = 0;
-	/** Repeated-identical-call detector; reset on a real user message, latched per exchange. */
 	let toolLoop = new ToolLoopDetector();
-	/** Monotonic round counter: parallel duplicates inside one assistant message count once. */
 	let toolRound = 0;
-	/** Calls in flight (start seen, end not yet); keyed by toolCallId. */
 	const inFlight = new Map<string, { name: string; argsKey: string; round: number }>();
-	/** Fires used by the call-loop breaker this exchange (its own latch). */
 	let toolLoopFires = 0;
-	/** The 1s tick; started at session_start, runs for the whole session. */
 	let tick: ReturnType<typeof setInterval> | undefined;
-	/** Last tick timestamp, for dt. */
 	let lastTickAt = 0;
 
 	function resetExchange(): void {
@@ -120,7 +77,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		return min >= 1 ? `${Math.floor(min)}m` : `${Math.round(min * 60)}s`;
 	}
 
-	/** Work time the fuse may act on: committed spans + the open tool span (hung tools included). */
+	// Include open tools so a hung tool can trip the fuse.
 	function confirmedMs(): number {
 		return (workMs ?? 0) + (toolStartedAt !== null ? Date.now() - toolStartedAt : 0);
 	}
@@ -143,7 +100,6 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		}
 	}
 
-	/** Commit the pending gap into confirmed work (a delta or stream end confirmed it). */
 	function commitPending(): void {
 		if (pendingMs <= 0) return;
 		if (workMs === null) workMs = 0;
@@ -151,21 +107,12 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		pendingMs = 0;
 	}
 
-	/** Queue an abort steer; delivered on agent_settled, after the aborted run has torn down. */
 	function queueSteer(customType: string, content: string): void {
 		pendingSteers.push({ customType, content });
 	}
 
-	/** Re-send the queued steers once the run has settled.
-	 *
-	 * Why not sendMessage(deliverAs: "steer") right after ctx.abort(): the abort tears the whole
-	 * run down; the steer is delivered into context by the aborting loop, but the still-aborted
-	 * signal kills the response turn it triggers — the session then goes idle with the steer
-	 * unanswered (real case 2026-12-11 floor-gold session: overrun custom_message at
-	 * 00:39:10.168, assistant stopReason "aborted" 2ms later, then dead until the user typed
-	 * manually). Re-sending after settle with triggerTurn starts a fresh run with a clean abort
-	 * controller, so the model actually answers.
-	 */
+	// ctx.abort() is fire-and-forget; sending before settle strands the steer in the aborted run.
+	// Deliver after agent_settled so triggerTurn starts a fresh run that can answer.
 	function deliverPendingSteers(): void {
 		if (pendingSteers.length === 0) return;
 		const queued = pendingSteers.splice(0);
@@ -186,9 +133,9 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		if (lastStreamTick !== null) {
 			const gap = now - lastStreamTick;
 			if (gap <= STALL_GAP_MS) pendingMs += dt;
-			else pendingMs = 0; // dead stream: void the whole gap's pending time
+			else pendingMs = 0;
 		}
-		// Fire decision from confirmed work only — pending is excluded (see header note).
+		// Pending time is unknowable and must never fire the fuse.
 		if (fires < MAX_FIRES) {
 			const confirmed = confirmedMs();
 			if (confirmed - lastFireMark >= cfg.maxrunMinutes * 60_000) {
@@ -205,7 +152,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		updateStatus(currentCtx);
 	}
 
-	/** Abort needs a live ctx; event handlers each get one, the tick does not. */
+	// The tick has no event ctx; abort needs the latest live one.
 	let currentCtx: ExtensionContext | undefined;
 	function ctxAbort(): void {
 		try {
@@ -233,7 +180,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		if (tick) clearInterval(tick);
 		tick = setInterval(tickOnce, TICK_MS);
 		tick.unref?.();
-		tickOnce(); // evaluate once immediately so tests via advanceTimersByTime(1) see state
+		tickOnce();
 		updateStatus(ctx);
 	});
 
@@ -241,14 +188,12 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		deliverPendingSteers();
 	});
 
-	// Stream deltas are liveness markers. First delta arms stream counting (TTFT excluded);
-	// each delta confirms the previous gap's pending time. No time is written here.
 	pi.on("message_update", (event) => {
 		if (!cfg || cfg.maxrunMinutes === 0) return;
 		const ev = event.assistantMessageEvent;
 		if (!ev) return;
 		if (ev.type === "start") {
-			lastStreamTick = null; // TTFT: nothing counts until the first content delta
+			lastStreamTick = null; // TTFT does not count.
 			pendingMs = 0;
 			loopDetector = cfg.maxrep > 0 && loopFires < 1 ? new ThinkingLoopDetector(cfg.maxrep) : null;
 			toolRound++; // every new assistant message starts a new call round
@@ -260,7 +205,6 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 			loopDetector = null;
 			return;
 		}
-		// Content delta: if this is the first, arm; otherwise confirm the gap that just ended.
 		if (lastStreamTick === null) {
 			pendingMs = 0;
 		} else {
@@ -270,13 +214,12 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		checkThinkingLoop(ev, currentCtx);
 	});
 
-	/** Abort + steer once the current stream's thinking repeats one sentence too often. */
 	function checkThinkingLoop(ev: { type: string; delta?: string }, ctx: ExtensionContext | undefined): void {
 		if (!loopDetector || ev.type !== "thinking_delta" || typeof ev.delta !== "string") return;
 		const repeats = loopDetector.observe(ev.delta);
 		if (repeats < (cfg?.maxrep ?? Infinity)) return;
 		loopFires++;
-		loopDetector = null; // one break per message; exchange latch keeps the total at 1
+		loopDetector = null;
 		try {
 			ctx?.abort();
 			queueSteer(LOOP_CUSTOM_TYPE, loopText(repeats, cfg?.message));
@@ -286,7 +229,6 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		}
 	}
 
-	// Tool execution is work with exact event boundaries: start→end span is added once, on end.
 	pi.on("tool_execution_start", (event) => {
 		if (isDelegationWait(event.toolName, event.args)) {
 			skippedToolCalls.add(event.toolCallId);
@@ -307,7 +249,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		inFlight.delete(event.toolCallId);
 		if (skipped) return;
 		if (flight) checkToolLoop(event, flight, ctx);
-		// A tool open across the freeze was already committed at nudge time; toolStartedAt is null.
+		// A tool spanning a watchdog freeze was committed at nudge time.
 		if (toolStartedAt === null) return;
 		if (workMs === null) workMs = 0;
 		workMs += Date.now() - toolStartedAt;
@@ -315,7 +257,6 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		updateStatus(ctx);
 	});
 
-	/** Abort + steer once the same call repeats with identical output (stuck retry loop). */
 	function checkToolLoop(
 		event: { toolName: string; result: unknown; isError: boolean },
 		flight: { name: string; argsKey: string; round: number },
@@ -323,8 +264,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 	): void {
 		if (!cfg || cfg.maxcall === 0 || toolLoopFires > 0) return;
 		if (CONTROL_TOOLS.has(event.toolName)) return;
-		// Same call with a DIFFERENT error flag is progress (retry now failing or now succeeding),
-		// so it cannot extend the run — the detector compares isError too.
+		// A changed error flag is progress and resets the identical-result run.
 		const runLen = toolLoop.observe(
 			flight.name,
 			flight.argsKey,
@@ -332,8 +272,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 			event.isError === true,
 			flight.round,
 		);
-		// Identical error results are pure waste earlier than identical success results
-		// (calibration: every identical-error run >= 3 was a true loop).
+		// Corpus: identical errors >=3 were always loops; the success threshold stays higher.
 		const threshold = event.isError ? Math.max(cfg.maxcall - 1, 2) : cfg.maxcall;
 		if (runLen < threshold) return;
 		toolLoopFires++;
@@ -346,26 +285,19 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		}
 	}
 
-	// Fuse checkpoint after each finished assistant message: covers streams that end mid-budget
-	// so the status/fuse reflects the committed total promptly. Same-exchange runs continue
-	// accumulating; only a real user message resets.
 	pi.on("message_end", (event, ctx) => {
 		if (event.message.role !== "assistant") return;
 		updateStatus(ctx);
 	});
 
-	// A real user message resets the exchange. Custom messages we sent ourselves must not.
-	// Watchdog messages mark the decision window: nudge freezes counting (its check turn is
-	// watchdog overhead, not task work); continuation/stopped/fold end the freeze.
+	// Watchdog check time is overhead: freeze on nudge and resume on terminal custom markers.
 	pi.on("message_start", (event, ctx) => {
 		currentCtx = ctx;
 		if (event.message.role === "custom") {
 			const ct = (event.message as { customType?: string }).customType;
 			if (ct === "pi-watchdog:nudge") {
 				watchdogFrozen = true;
-				// An open tool's pre-freeze elapsed time is real work: commit it now. Nulling
-				// toolStartedAt also makes its later end event a no-op, so the frozen span
-				// (watchdog overhead, not task work) never lands in workMs.
+				// Commit pre-freeze tool time now so its later end cannot count the frozen span.
 				if (toolStartedAt !== null) {
 					if (workMs === null) workMs = 0;
 					workMs += Date.now() - toolStartedAt;
@@ -385,7 +317,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 			: typeof content === "string"
 				? content
 				: "";
-		if (text.startsWith("[Automated")) return; // our own and the watchdog's injections
+		if (text.startsWith("[Automated")) return; // Automated injections must not reset the exchange.
 		resetExchange();
 		updateStatus(ctx);
 	});

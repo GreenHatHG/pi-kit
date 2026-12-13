@@ -3,9 +3,9 @@
  * tool_result rewriting, session entry replay, and the status bar. Each test gets its own instance,
  * so nothing leaks between tests.
  */
-export type Handler = (event: any, ctx: any) => Promise<any>;
+type Handler = (event: any, ctx: any) => Promise<any>;
 
-export interface SessionEntry {
+interface SessionEntry {
 	type: string;
 	id?: string;
 	customType?: string;

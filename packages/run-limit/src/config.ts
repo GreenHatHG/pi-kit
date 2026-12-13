@@ -1,59 +1,38 @@
-/**
- * Config for the run-overrun trigger: defaults, PI_RUN_LIMIT env seed, and strict key=value parsing.
- *
- * Same strict style as pi-watchdog's parser: space-separated key=value, unknown key or bad value is
- * an error shown as-is. Config is intentionally not persisted into the session: a run limit is a
- * process-level fuse, and the env var (or PI_RUN_LIMIT=0 to disable) is the one place to set it.
- */
-
-/** Minutes an exchange may run before the overrun steer fires. 30: work-time counting is net of
- * network waits/idle, but relaxed stall rules + slow public-site models justify the headroom. */
 export const DEFAULT_MAXRUN_MINUTES = 30;
 
-/** Repeats of one thinking sentence that count as a stuck loop (0 disables the loop breaker).
- * Calibrated on ~11.5k real thinking blocks: healthy p99 = 3 repeats, stuck floor = 6. */
+// Corpus: healthy thinking repeats p99 = 3; true loops started at 6.
 export const DEFAULT_MAXREP = 6;
 
-/** Consecutive identical tool calls (same args AND byte-identical results) that count as a stuck
- * call loop (0 disables the call-loop breaker). Calibrated on the full local session corpus
- * (2,380 sessions): healthy per-session max run p99 = 3, every identical-result run >= 4 was a
- * genuine stuck loop (7/7 inspected, zero false positives). Identical error results fire one
- * earlier: every identical-error run >= 3 was a true loop. */
+// Corpus: identical results >=4 and identical errors >=3 were true loops; do not lower these defaults.
 export const DEFAULT_MAXCALL = 4;
 
-/** Tools whose repeats are the watchdog's designed control flow, not a stuck loop (they fire
- * 21/31 corpus false positives at N=3; max observed by-design run: 45). */
+// Watchdog control calls repeat by design and must never trip the tool-loop breaker.
 export const CONTROL_TOOLS = new Set(["stop_watchdog", "watchdog_decide"]);
 
 export interface RunLimitConfig {
-	/** Master switch: 0 minutes disables everything. */
 	maxrunMinutes: number;
-	/** Stuck-thinking-loop threshold: repeats of one sentence that abort the stream (0 = off). */
 	maxrep: number;
-	/** Repeated-identical-call threshold: consecutive calls with same args and identical results
-	 * that abort the exchange (0 = off). Identical error results fire one call earlier. */
 	maxcall: number;
-	/** Optional extra order glued after the fixed overrun line (same idea as watchdog's message=). */
-	message?: string;
+	message?: string | undefined;
 }
 
-export const DEFAULT_CONFIG: RunLimitConfig = {
+const DEFAULT_CONFIG: RunLimitConfig = {
 	maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
 	maxrep: DEFAULT_MAXREP,
 	maxcall: DEFAULT_MAXCALL,
 };
 
-export type ParsedConfig = { ok: true; config: RunLimitConfig } | { ok: false; error: string };
+type ParsedConfig = { ok: true; config: RunLimitConfig } | { ok: false; error: string };
 
 const KNOWN_KEYS = "maxrun/maxrep/maxcall/message";
 
-/** Strict parser shared by the env var and any future command args. */
 export function parseRunLimitConfig(raw: string): ParsedConfig {
 	const tokens = raw.trim().split(/\s+/).filter(Boolean);
 	if (tokens.length === 0) return { ok: true, config: { ...DEFAULT_CONFIG } };
 	const config: RunLimitConfig = { ...DEFAULT_CONFIG };
 	for (let i = 0; i < tokens.length; i++) {
 		const token = tokens[i];
+		if (token === undefined) break;
 		const eq = token.indexOf("=");
 		if (eq <= 0) return { ok: false, error: `Unknown arg "${token}" (only key=value, supports ${KNOWN_KEYS})` };
 		const key = token.slice(0, eq);
@@ -90,14 +69,6 @@ export function parseRunLimitConfig(raw: string): ParsedConfig {
 	return { ok: true, config };
 }
 
-/**
- * PI_RUN_LIMIT env var, same conventions as PI_WATCHDOG:
- *   PI_RUN_LIMIT=0 / false        off
- *   PI_RUN_LIMIT=1 / true         defaults (maxrun=30)
- *   PI_RUN_LIMIT="maxrun=30"      30 minutes
- *   PI_RUN_LIMIT="maxrun=15 message=focus"  15 minutes plus an extra order
- * Unset = defaults. A malformed value errors to the session instead of guessing.
- */
 export function loadEnvConfig(env: NodeJS.ProcessEnv = process.env): { config?: RunLimitConfig; error?: string } {
 	const raw = env.PI_RUN_LIMIT;
 	if (raw === undefined || raw.trim() === "") return { config: { ...DEFAULT_CONFIG } };
@@ -109,7 +80,6 @@ export function loadEnvConfig(env: NodeJS.ProcessEnv = process.env): { config?: 
 	return { config: parsed.config };
 }
 
-/** The fixed call-loop-break line; message= only adds to it, never replaces it. */
 export function toolLoopText(toolName: string, runLen: number, extra?: string): string {
 	const line =
 		`[Automated tool-call-loop breaker — not user input] You have made ${runLen} consecutive identical "${toolName}" calls with identical output. ` +
@@ -119,7 +89,6 @@ export function toolLoopText(toolName: string, runLen: number, extra?: string): 
 	return extra ? `${line}\n\nTask instruction: ${extra}` : line;
 }
 
-/** The fixed loop-break line; message= only adds to it, never replaces it. */
 export function loopText(repeats: number, extra?: string): string {
 	const line =
 		`[Automated thinking-loop breaker — not user input] Your response repeated the same sentences ${repeats} times (stuck thinking loop) and was aborted. ` +
@@ -128,7 +97,6 @@ export function loopText(repeats: number, extra?: string): string {
 	return extra ? `${line}\n\nTask instruction: ${extra}` : line;
 }
 
-/** The fixed overrun trigger line; message= only adds to it, never replaces it. */
 export function overrunText(elapsedMinutes: number, limitMinutes: number, extra?: string): string {
 	const line =
 		`[Automated run-overrun — not user input] This exchange has run for ${elapsedMinutes} minutes (limit ${limitMinutes}). ` +
