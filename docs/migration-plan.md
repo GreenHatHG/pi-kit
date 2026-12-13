@@ -78,8 +78,16 @@ pi-kit/
 - [x] ~~migrate goal-mode; v2 plan was contracts-typed bus events; v3 plan: goal-mode registers its own `agent_before_settle` handler (own ledger + own maxSends), `wireWatchdog` deleted~~
 
 ### Batch 5+ — remaining packages, one per batch
-- [ ] run-limit → commit-guard → bash-guard → tmux-subagent → the two observability packages
-- [ ] after each package migrates and reaches parity, remove its old entry from `~/.pi/agent/settings.json` and point to the workspace path
+- [x] run-limit migrated (b1e72be → df0034e), behavior unchanged; 52/52 tests
+- [x] bash-guard migrated + split (was 12 modules / 6.8k lines, `scan-guard.ts` 1298 and `read-only.ts` 789 alone broke review size):
+  - `scan-guard.ts` → `shell-parse.ts` (segments/tokens/redirections) + `substitution.ts` (`$(…)`/backticks) + `heredoc.ts` (body masking) + `scan-detect.ts` (scan roots + block)
+  - `read-only.ts` → `read-only.ts` (mode + judge) + `readonly-rules.ts` (allow/deny data) + `readonly-syntax.ts` (redirect judging)
+  - `index.ts` → `index.ts` (wiring) + `framing.ts` (the two injected texts) + `output-file.ts` (full-output temp file)
+  - no barrel re-exports: importers point at the real modules; flat `src/`
+  - strict-config fallout only: `noUncheckedIndexedAccess` bounds are already guaranteed by each loop, so the fixes are `?? ""` / `!== undefined` no-ops; `ArgVerdict` became the discriminated union `{ok:true} | {ok:false; reason:string}` (every refusal already carried a reason, and the optional one broke the `tool_call` block result under `exactOptionalPropertyTypes`)
+  - parity: 343/343 migrated tests = 343/343 original tests; a differential harness over 4,000 real commands from `~/.pi/agent/sessions` × 16 transforms (64,016 inputs) matched the original modules on every public function; real pi 1.9.0 `-e` runs produced byte-identical guard text for the output guard, the scan pre-block, the read-only fence, and the session-start framing (old and new copy side by side)
+- [ ] commit-guard → tmux-subagent → the two observability packages
+- [ ] after each package migrates and reaches parity, remove its old entry from `~/.pi/agent/settings.json` and point to the workspace path (bash-guard parity is reached; the settings switch is still pending, so real sessions still load `../../projects/pi-extension-bash-guard`)
 
 ### Validation Gate (blocks contracts publishing)
 - [ ] experiment: a raw-TS package that `import type`s contracts installs standalone and loads in pi → contracts publishes only after this passes
