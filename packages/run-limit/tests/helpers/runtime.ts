@@ -20,7 +20,7 @@ export function teardown() {
 }
 
 /** A stream delta event at the current (fake) clock. */
-const delta = (type = "thinking_delta") => ({
+export const delta = (type = "thinking_delta") => ({
 	type,
 	assistantMessageEvent: { type, delta: "x" },
 });
