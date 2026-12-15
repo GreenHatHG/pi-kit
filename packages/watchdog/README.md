@@ -51,6 +51,8 @@ AI 有时会因为网络抖动、或「自以为任务完成」而中途停下�
 
 sub-agent 是你在脚本或 tmux 里另起的 pi 进程，旁边没有人随时敲命令，所以需要开机即自动监控。做法是在启动 pi 前设置环境变量 `PI_WATCHDOG`，语法与 `/watchdog` 参数完全一致，session 启动即自动开始监控：
 
+> 由 `pi-kit/packages/tmux-subagent` 拉起的子面板不再用环境变量：它传 `--pi-kit-watchdog-config`（同样是 `/watchdog` 那套 tokens）、`--pi-kit-watchdog-on-stop`（收尾时跑一次的 shell 链）、`--pi-kit-watchdog-pidfile`（只允许面板自己跑那条链）。flag 优先于环境变量，环境变量保留给你在 shell 里手动导出的情形。
+
 ```bash
 PI_WATCHDOG=1                                   # 默认参数
 PI_WATCHDOG="timeout=30 max=100"                # 空闲 30s，最多催 100 次

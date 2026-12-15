@@ -93,7 +93,7 @@ it("bad PI_WATCHDOG format: clear warning, no silent skip, no start", async () =
 	process.env.PI_WATCHDOG = "30:100|oldDSL";
 	const rt = await setup();
 	await rt.emit("session_start", { reason: "startup" });
-	expect(rt.notifications.some((n) => n.msg.includes("bad PI_WATCHDOG"))).toBe(true);
+	expect(rt.notifications.some((n) => n.msg.includes("bad start config") && n.msg.includes("PI_WATCHDOG"))).toBe(true);
 	expect(rt.activeTools.has("watchdog_decide")).toBe(false); // lazy: no start, no tool
 });
 

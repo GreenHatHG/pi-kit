@@ -16,6 +16,7 @@ import { onSessionStart } from "./enabler.ts";
 import { getExpandedCardIds, getExpandedHintIds } from "./expanded.ts";
 import { registerWatchdogContextFolding } from "./fold.ts";
 import { MODE_POLICY } from "./mode.ts";
+import { registerPaneFlags } from "./pane.ts";
 import { onAgentSettled, onBeforeSettle, onToolCall } from "./policy.ts";
 import { runError, runWasAborted } from "./run-scan.ts";
 import {
@@ -40,6 +41,8 @@ import { publishState, renderStatus } from "./status.ts";
 export default function (extensionApi: ExtensionAPI) {
 	resetGlobalsForNewSession();
 	setPi(extensionApi);
+	// A launcher may hand the pane contract as flags; pi refuses a flag nobody registered.
+	registerPaneFlags(extensionApi);
 	// The factory re-runs per session but jiti keeps the module cached; a stale flag would skip
 	// registerDecideTool in a session whose tool table is empty.
 	setToolRegistered(false);

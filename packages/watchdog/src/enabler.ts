@@ -1,5 +1,6 @@
 import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
 import { parseConfig, parseEnvConfig } from "./config.ts";
+import { paneConfig } from "./pane.ts";
 import { startWatchdog } from "./start.ts";
 import { isRunning } from "./state.ts";
 import { isRestoredReason } from "./utils.ts";
@@ -23,12 +24,12 @@ export function onSessionStart(event: SessionStartEvent, ctx: ExtensionContext) 
 			isRestoredReason(event.reason),
 		);
 	} else {
-		const raw = process.env.PI_WATCHDOG?.trim();
+		const raw = paneConfig();
 		if (raw && raw !== "0" && raw !== "false" && raw !== "1" && raw !== "true") {
 			const r = parseConfig(raw);
 			if (!r.ok) {
 				ctx.ui.notify(
-					`watchdog: bad PI_WATCHDOG (${r.error}), not started. Usage: PI_WATCHDOG="timeout=30 max=100 message=continue mode=keep"`,
+					`watchdog: bad start config (${r.error}), not started. Usage: /watchdog timeout=30 max=100 message=continue mode=keep, or the PI_WATCHDOG env var / --pi-kit-watchdog-config flag with the same tokens.`,
 					"warning",
 				);
 			}

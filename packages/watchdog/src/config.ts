@@ -1,4 +1,5 @@
 import { DEFAULT_TIMEOUT_SECONDS } from "./constants.ts";
+import { paneConfig } from "./pane.ts";
 
 // timeout=seconds  nudge after N idle seconds
 // max=N            nudge at most N times
@@ -55,8 +56,10 @@ export function parseConfig(raw: string): ParsedConfig {
 
 // PI_WATCHDOG=1 auto-starts with defaults; PI_WATCHDOG=0/false stays off;
 // PI_WATCHDOG="timeout=30 max=100" passes the same tokens as /watchdog.
+// A launcher hands the same string to --pi-kit-watchdog-config instead, which does not leak to
+// processes the session itself starts; the flag wins when both are present.
 export function parseEnvConfig(): ParsedConfig | null {
-	const raw = process.env.PI_WATCHDOG?.trim();
+	const raw = paneConfig();
 	if (!raw || raw === "0" || raw === "false") return null;
 	if (raw === "1" || raw === "true") return parseConfig("");
 	return parseConfig(raw);

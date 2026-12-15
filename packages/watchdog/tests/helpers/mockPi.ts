@@ -11,6 +11,8 @@ export function createMockRuntime() {
 	const eventBusHandlers = new Map<string, Set<(data: unknown) => void>>();
 	const tools = new Map<string, any>();
 	const commands = new Map<string, any>();
+	const flagDefs = new Map<string, any>();
+	const flagValues = new Map<string, string | boolean>();
 	// Like real pi: a registered tool joins the active set by default.
 	const activeTools = new Set<string>(["read", "bash", "edit", "write"]);
 	// Text sent by sendUserMessage / sendMessage; fold markers are empty and not counted.
@@ -97,6 +99,9 @@ export function createMockRuntime() {
 			activeTools.add(tool.name); // Like real pi: a registered tool joins the active set.
 		},
 		registerCommand: (name: string, def: any) => commands.set(name, def),
+		// Real pi: a flag must be registered by the factory; its value arrives only after load.
+		registerFlag: (name: string, options: any) => flagDefs.set(name, options),
+		getFlag: (name: string) => flagValues.get(name),
 		registerMessageRenderer: (customType: string, renderer: any) => messageRenderers.set(customType, renderer),
 		registerEntryRenderer: (customType: string, renderer: any) => entryRenderers.set(customType, renderer),
 		appendEntry: (customType: string, data?: unknown) => {
@@ -349,6 +354,8 @@ export function createMockRuntime() {
 	return {
 		pi,
 		ctx,
+		setFlag: (name: string, value: string | boolean) => flagValues.set(name, value),
+		flagDefs,
 		makeCtx,
 		emit,
 		runBeforeSettle,

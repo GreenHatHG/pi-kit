@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import type {
 	AgentBeforeSettleEvent,
 	AgentBeforeSettleEventResult,
@@ -30,6 +30,7 @@ import {
 } from "./constants.ts";
 import { runCountdown, teardown, warnEmptyStreak } from "./countdown.ts";
 import type { DecisionCardData } from "./decision-card.ts";
+import { paneOnStop, panePidfile } from "./pane.ts";
 import { decisionOutcome, lastAssistantTextFromBranch } from "./run-scan.ts";
 import {
 	createExchangeId,
@@ -314,25 +315,19 @@ export function stopWatchdog(
 	note: string | undefined,
 	ctx: ExtensionContext,
 ): AgentToolResult<unknown> {
-	// PI_WATCHDOG_ON_STOP: once per run — a child process inheriting this env re-running the chain, e.g.
-	// a test suite spawned by a sub-agent) must not re-run it — a stale wait-for or kill-session
-	// from a repeat firing kills the wrong pane.
-	const onStop = process.env.PI_WATCHDOG_ON_STOP?.trim();
+	// The wrap-up chain: once per run. A child process that merely inherited the old env must not re-run
+	// it — a stale wait-for or kill-session from a repeat firing kills the wrong pane. It arrives as
+	// --pi-kit-watchdog-on-stop, so a process this session starts never sees it at all; env stays only for
+	// manual use.
+	const onStop = paneOnStop();
 	if (onStop && !hasOnStopFired()) {
 		setOnStopFired(true);
-		// Stamp the flight recorder so a "mystery SIGHUP + exit=98" can be attributed after the fact.
-		const dbg = process.env.PI_SUBAGENT_DEBUG?.trim();
-		if (dbg) {
-			try {
-				appendFileSync(dbg, `${new Date().toISOString()} ON_STOP fired (watchdog stop path: ${toolCallId})\n`);
-			} catch {}
-		}
-		// Write the pidfile HERE, not at session_start: the ON_STOP chain this spawn creates compares
+		// Write the pidfile HERE, not at session_start: the ON_STOP chain this spawn compares
 		// its $PPID against the pidfile, and this process IS that $PPID. A session_start-time snapshot
 		// went stale whenever the pi host replaced itself (reload, restart), so the guard compared a
 		// dead pid against a live one and silently skipped the whole wrap-up. Writing at stop time
 		// makes writer and $PPID the same process by construction — nothing to drift.
-		const pidFile = process.env.PI_WATCHDOG_PIDFILE?.trim();
+		const pidFile = panePidfile();
 		if (pidFile) {
 			try {
 				writeFileSync(pidFile, `${process.pid}\n`);

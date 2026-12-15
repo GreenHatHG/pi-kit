@@ -232,6 +232,11 @@ export function getPi(): ExtensionAPI {
 	return pi;
 }
 
+/** For code that may run before the factory stored the handle (flag reads). */
+export function getPiOrNull(): ExtensionAPI | undefined {
+	return globals().pi;
+}
+
 export function clearCountdown() {
 	state.countdownDeadline = null;
 }

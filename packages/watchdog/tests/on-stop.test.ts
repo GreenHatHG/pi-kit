@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PANE_FLAGS } from "../src/pane.js";
 import { setup } from "./helpers/setup.js";
 
 const exitFile = join(tmpdir(), `pi-watchdog-on-stop-${process.pid}.test`);
@@ -69,6 +70,72 @@ it("the pidfile is written at ON_STOP time with the writing process's own pid", 
 	} finally {
 		rmSync(pidFile, { force: true });
 		delete process.env.PI_WATCHDOG_PIDFILE;
+	}
+});
+
+it("watchdog_decide fires the --pi-kit-watchdog-on-stop chain with no env at all", async () => {
+	// The launcher path: a pane gets flags, not env, because env would reach processes the pane starts.
+	delete process.env.PI_WATCHDOG;
+	delete process.env.PI_WATCHDOG_ON_STOP;
+	const rt = await setup();
+	rt.setFlag(PANE_FLAGS.config, "timeout=60");
+	rt.setFlag(PANE_FLAGS.onStop, `echo 0 > ${exitFile}`);
+	await rt.emit("session_start", { reason: "startup" });
+
+	await vi.advanceTimersByTimeAsync(61_000);
+	await rt.settleAfterRun();
+	vi.useRealTimers();
+	await rt.tools.get("watchdog_decide").execute("t1", { decision: "done" }, undefined, undefined, rt.ctx);
+
+	expect(await waitForFile()).toBe(true);
+	expect(readFileSync(exitFile, "utf8").trim()).toBe("0");
+});
+
+it("the flag beats PI_WATCHDOG_ON_STOP from the environment", async () => {
+	delete process.env.PI_WATCHDOG;
+	process.env.PI_WATCHDOG_ON_STOP = `echo env > ${exitFile}`;
+	const rt = await setup();
+	rt.setFlag(PANE_FLAGS.config, "timeout=60");
+	rt.setFlag(PANE_FLAGS.onStop, `echo flag > ${exitFile}`);
+	await rt.emit("session_start", { reason: "startup" });
+
+	await vi.advanceTimersByTimeAsync(61_000);
+	await rt.settleAfterRun();
+	vi.useRealTimers();
+	await rt.tools.get("watchdog_decide").execute("t1", { decision: "done" }, undefined, undefined, rt.ctx);
+
+	expect(await waitForFile()).toBe(true);
+	expect(readFileSync(exitFile, "utf8").trim()).toBe("flag");
+});
+
+it("the pidfile flag is written at stop time and the chain guard passes", async () => {
+	const pidFile = join(tmpdir(), `pi-watchdog-pidfile-flag-${process.pid}.test`);
+	rmSync(pidFile, { force: true });
+	delete process.env.PI_WATCHDOG;
+	delete process.env.PI_WATCHDOG_ON_STOP;
+	delete process.env.PI_WATCHDOG_PIDFILE;
+	const rt = await setup();
+	rt.setFlag(PANE_FLAGS.config, "timeout=60");
+	rt.setFlag(PANE_FLAGS.pidfile, pidFile);
+	rt.setFlag(
+		PANE_FLAGS.onStop,
+		`if [ "$(cat ${pidFile})" = "$PPID" ]; then echo 0 > ${exitFile}; else echo gated > ${exitFile}; fi`,
+	);
+	await rt.emit("session_start", { reason: "startup" });
+
+	expect(existsSync(pidFile)).toBe(false); // written at stop time, not at session_start
+
+	await vi.advanceTimersByTimeAsync(61_000);
+	await rt.settleAfterRun();
+	vi.useRealTimers();
+	await rt.tools.get("watchdog_decide").execute("t1", { decision: "done" }, undefined, undefined, rt.ctx);
+
+	try {
+		expect(await waitForFile()).toBe(true);
+		expect(readFileSync(pidFile, "utf8").trim()).toBe(String(process.pid));
+		expect(readFileSync(exitFile, "utf8").trim()).toBe("0");
+	} finally {
+		rmSync(pidFile, { force: true });
 	}
 });
 
