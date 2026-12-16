@@ -26,10 +26,16 @@ export function publishState() {
 	});
 }
 
-export function publishStopped(reason: "max-reached" | "manual" | "ai-stop", suspended = false) {
+// `decision` marks a model-driven stop (done vs wait_user); manual and max-reached stops have none.
+export function publishStopped(
+	reason: "max-reached" | "manual" | "ai-stop",
+	suspended = false,
+	decision?: "done" | "wait_user",
+) {
 	emitSafely(WATCHDOG_STOPPED_EVENT, {
 		reason,
 		suspended,
+		...(decision === undefined ? {} : { decision }),
 		nudgeCount: state.nudgeCount,
 		maxNudges: state.maxNudges,
 	});

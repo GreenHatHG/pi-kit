@@ -252,6 +252,10 @@ export async function onBeforeSettle(
 		};
 	}
 	if (!isRunning() || state.interrupted) return undefined;
+	// A prior boundary handler already booked this continuation (scheduled ordinary work): stacking a
+	// check on that turn would run the check while the booked work waits. Let the booked turn run;
+	// normal duty resumes at the next boundary.
+	if (event.continue) return undefined;
 	const spendNudge = await runCountdown(ctx);
 	if (!spendNudge) return undefined;
 	const exchangeId = getDecisionWindow()?.exchangeId;
@@ -337,7 +341,7 @@ export function stopWatchdog(
 	}
 	// Soft stop: in keep mode this only pauses us until the user talks again.
 	teardown(ctx, false);
-	publishStopped("ai-stop", isSuspended());
+	publishStopped("ai-stop", isSuspended(), decision);
 	const decisionWindow = getDecisionWindow();
 	if (decisionWindow !== null) decisionWindow.suspended = isSuspended();
 	if (decisionWindow === null) {

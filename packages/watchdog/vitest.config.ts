@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
 	test: {
+		// These tests run real timers and detached child processes on top of 61s fake-timer advances;
+		// the 5s default timeouts them under parallel load long before any real hang.
+		testTimeout: 15_000,
 		// The sub-agent that runs these tests may carry a REAL PI_WATCHDOG_ON_STOP in its env (the
 		// tmux-subagent wrap-up chain that kill-sessions the pane). Any test reaching stopWatchdog
 		// would then fire that chain for real: write the run's exit file, release the parent waiter,

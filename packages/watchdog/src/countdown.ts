@@ -160,7 +160,7 @@ export async function runCountdown(ctx: ExtensionContext): Promise<boolean> {
 			// Stop hard like the cap path, so keep mode cannot nap and re-arm later.
 			state.mode = "once";
 			teardown(ctx);
-			publishStopped("ai-stop");
+			publishStopped("ai-stop", false, "done");
 			return false;
 		}
 		setLastCheckContent(answer.message?.trim() || continuationText(state.message || undefined));

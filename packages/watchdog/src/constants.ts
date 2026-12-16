@@ -78,28 +78,19 @@ export const NOT_IN_CHECK_TURN_NOTE =
 	`The watchdog check is already answered and closed — "${DECISION_CONTINUE}" means nothing here. ` +
 	`Just keep working. Use "${DECISION_DONE}" or "${DECISION_WAIT_USER}" only when you are truly finished or waiting on the user.`;
 
-// Do not change these string values: saved sessions depend on them.
-export const DECISION_MESSAGE_TYPE = "pi-watchdog:nudge";
-export const CONTINUATION_MESSAGE_TYPE = "pi-watchdog:continuation";
-export const FOLD_MESSAGE_TYPE = "pi-watchdog:fold";
-export const STOP_MESSAGE_TYPE = "pi-watchdog:stopped";
+// Wire names and payload shapes live in @jooooody0710/pi-kit-contracts — run-limit and tmux-subagent
+// import the same constants, so a rename breaks their typecheck too. DECISION_ENTRY_TYPE has no external
+// consumer yet, so it stays local.
 export const DECISION_ENTRY_TYPE = "pi-watchdog:decision";
-// Another extension answers synchronously by writing to `answer`: { decision: "continue", message? }
-// nudges with that instruction; { decision: "done" } stops the watchdog outright; no answer keeps the
-// built-in model check. EventEmitter drops return values, so the payload slot is the only channel.
-export const WATCHDOG_CHECK_EVENT = "watchdog:check";
-export const WATCHDOG_STOPPED_EVENT = "watchdog:stopped";
-
-export interface ExternalCheckAnswer {
-	decision: "continue" | "done";
-	message?: string | undefined;
-}
-
-export interface ExternalCheckEvent {
-	nudgeCount: number;
-	maxNudges: number;
-	answer?: ExternalCheckAnswer;
-}
+export type { ExternalCheckAnswer, ExternalCheckEvent } from "@jooooody0710/pi-kit-contracts";
+export {
+	CONTINUATION_MESSAGE_TYPE,
+	DECISION_MESSAGE_TYPE,
+	FOLD_MESSAGE_TYPE,
+	STOP_MESSAGE_TYPE,
+	WATCHDOG_CHECK_EVENT,
+	WATCHDOG_STOPPED_EVENT,
+} from "@jooooody0710/pi-kit-contracts";
 
 export const DECISION_NOTE_MAX_CHARS = 200;
 

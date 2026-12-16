@@ -917,3 +917,9 @@ run（_runAgentPrompt 一次调用）
 
 watchdog 在 agent_before_settle 最多触发 8 次，避免一直循环下去，因为每次触发，都会重新走一次 agent_before_settle handler 的检查，会再次遍历一次所有的 handler，有些 handler 会重新判断是否满足条件，如果没有满足的话则会继续触发发送消息，叫 llm 重新执行某个任务，所以这种循环最多8次，避免一直循环下去。
 
+## run-limit
+
+因为这个不能统计 verification subagent 和 watchdog 回合的耗时，对于前者，是通过识别 agent 调用的 tmux 命令来跳过，后者则是通过 watchdog 插入的 custom message 来判断。
+
+这两个都得字符串判断，所以得引用一个第三方，字符串的来源从这个第三方包里面拿，这样改动字符串的话，就不用改代码了。
+
