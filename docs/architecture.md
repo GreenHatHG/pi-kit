@@ -8,14 +8,14 @@
 - **Observability**: pi-metrics, tool-token-est
 - **Capability / environment**: qmd-index, doubao-translate, kitmux, session-manager, web-access, vcc, command-history, context-inspector, pi-models
 
-No merges. Every package keeps its identity and stays independently installable; the workspace exists for the types-only `contracts` package and shared tooling.
+No merges. Every package keeps its identity and stays independently installable; the workspace exists for the `contracts` wire-protocol package and shared tooling.
 
 ## Hard boundary rules
 
 1. **No nudge while a retry is pending.** pi-retry owns connection errors, stream exhaustion, 400/413, and quota hard-stops, integrated with the host retry lifecycle. Pi emits `agent_end` once per internal retry attempt; watchdog reads the newest decision from each (`pi-watchdog/src/run-scan.ts:46`, `watchdog.ts:189-194`). This must be preserved.
-2. **Graceful absence.** With watchdog disabled, goal-mode and tmux-subagent completion paths must keep working unchanged. Under the v2 bus design their `watchdog:check` / `watchdog:stopped` handlers simply never fire; under v3 each plugin self-gates at `agent_before_settle` and absence = no handler registered.
-3. **Contracts are a behavior document.** v2 planned the `event.answer` fill semantics in `packages/contracts/src/events.ts` — SUPERSEDED by v3 (see `docs/ai-context/handovers/watchdog/20261120-watchdog-cross-plugin-coordination-redesign.md`): contracts now type the `agent_before_settle` result shape (`{ entries, continue }`, entries always spread from `e.entries`) instead of bus-event answer slots.
-4. **No zero-dependency promises yet.** Packages ship raw TypeScript (`main: index.ts`) loaded directly by pi. `import type` should be erased by the loader, but contracts stays workspace-internal until a standalone install-and-load experiment passes.
+2. **Graceful absence.** With watchdog disabled, goal-mode and tmux-subagent completion paths must keep working unchanged. Plugins coordinate with the watchdog only through shared wire artifacts (contracts constants): public transcript message types read via `message_start`, and the one-way `watchdog:stopped` event with its `decision` payload. No state handshake, no registration-order dependency, no peer imports — a missing watchdog just means those signals never arrive, which is each plugin's normal no-watchdog path. The watchdog itself runs its boundary handler LAST and honors prior continuations (`event.continue` → no nudge on the booked turn).
+3. **Contracts hold wire names, not behavior.** `packages/contracts/src/events.ts` owns the shared transcript message types (`pi-watchdog:*`), bus event names, and payload shapes; a string moves there only when a second package consumes it. Semantics (answer-slot fill, settle composition) stay documented with their owning package.
+4. **No zero-dependency promises yet.** Packages ship raw TypeScript (`main: index.ts`) loaded directly by pi. The contracts standalone install-and-load experiment passed on pi 1.9.0 (value + type imports through a node_modules symlink), so cross-package contracts imports are safe; contracts itself stays workspace-internal.
 5. **Truncation is human judgment.** pi-retry handles all retryable errors; watchdog is flipped on manually when the user perceives upstream truncation ("returns normally but cut short"). No auto-enable heuristics.
 6. **Settings model unchanged.** Persistence uses `pi config` / `settings.json` / project `.pi/settings.json`. Runtime `/kit` toggles never write settings.
 

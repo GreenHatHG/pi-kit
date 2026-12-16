@@ -1,6 +1,6 @@
 ---
 created_at: 2026-11-20
-updated_at: 2026-12-11
+updated_at: 2026-12-16
 topic: watchdog-cross-plugin-coordination-redesign
 status: resolved
 verified_at: 2026-12-11 (real pi 1.9.0 load test of the pi-kit packages/watchdog copy — see 20261211-watchdog-real-pi-load-test.md)
@@ -42,6 +42,10 @@ Root cause: pi lacked a host-level answer to "may this session be considered fin
   - **Failure Reason**: static plugin→plugin import is an industry anti-pattern (VS Code extensions can't import each other; OSGi mandates interface/service-registry coupling; npm optional peers still need runtime checks). Breaks graceful-absence: V missing → W fails to load. Industry rank-1 is the host-level vetoable hook — which pi 0.87.0 now provides. No contracts indirection needed either.
 - **Attempt**: deriving "will the session continue" from broadcasts + mirrored copies (current `watchdog:state` design).
   - **Failure Reason**: k8s `observedGeneration` lesson — a stored flag written by another component lies when that component dies/reloads; kitmux's mirror + `:query` resync exist purely to patch staleness.
+- **Attempt (2026-12-16)**: reading `event.continue` in an `agent_settled` handler to detect "was this boundary continued".
+  - **Failure Reason**: wrong signal — `agent_settled` fires only when NO handler requested a continuation (chain-dead signal), so the flag is always `false` there. Settle-side completion detection needs no boundary read at all; the one model-driven stop that is not a completion (`wait_user`) comes from the `watchdog:stopped` payload.
+- **Attempt (2026-12-16)**: a read-only `agent_before_settle` handler mirroring `event.continue` into a flag for later use at settle.
+  - **Failure Reason**: registration-order hole — a handler registered BEFORE the watchdog never sees the watchdog's later proposal (false "completion" → mid-task nudge); registered AFTER, it starves whenever the watchdog books every boundary. Fix: do not register a boundary handler for detection at all (see §3 v3.2 gate design).
 - **Attempt (v3 design 2b, SUPERSEDED by v3.1)**: countdown timer outside the loop; on `agent_settled` (= chain dead) + outstanding obligation → revival send via `sendMessage(msg, { triggerTurn: true })`.
   - **Failure Reason**: not broken, but strictly worse than the in-boundary countdown (v3.1). The revival path is an out-of-band send → keeps the #11955 silent-drop hazard in the design, needs its own budget + re-check + a second code path, and "AI said done but we wake it once to be sure" costs a run AFTER the session visibly settled. v3.1 does the same job in-band: one mechanism, no out-of-band send, Esc/user-input cancel preserved, and a stray nudge entry never lands if cancelled before returning. Cost accepted: the session shows busy for the whole countdown (see §3 fact 4).
 
@@ -116,7 +120,15 @@ pi.on("agent_before_settle", async (e, ctx) => {
 - Status during countdown: render from inside the handler each tick. The session shows busy for the whole wait — accepted cost, documented above.
 - Other plugins (goal-mode, verification-gate) keep the plain v3 self-gate: decide instantly at the boundary, no countdown. W's handler being last also gives the v3 cap behavior: it sees `e.continue === true` from earlier handlers and must count those toward the cap and skip its own nudge (never blind-return `continue: false` — that would veto legitimate continuations; at cap it returns `continue: false` deliberately).
 
-### v3 design (kept for the other plugins; 2b superseded by v3.1 above)
+### Implementation status (2026-12-16, pi-kit)
+
+- **Watchdog honors prior continuations**: `policy.ts onBeforeSettle`, no-window path returns `undefined` when `event.continue` is already proposed — a check is never stacked on a turn another handler booked. Window closing stays unconditional (check closure precedes scheduled work). Composition tests: `packages/watchdog/tests/boundary-composition.test.ts` (both orders, booking survives, baseline nudge).
+- **Stop payload carries `decision: "done" | "wait_user"`** (`publishStopped`; contracts `WatchdogStoppedPayload`) — the one narrow field that separates a real completion from a deliberate wait.
+- **Verification-gate v3.2 (tmux-subagent)**: NO `agent_before_settle` registration. Check window tracked from public transcript artifacts via `message_start` (nudge opens; continuation/stopped/fold closes — same source as run-limit's freeze), so no `watchdog:state:query`/`watchdog:state` handshake and no registration-order dependency; a resumed session starts with no live window, which matches the watchdog's in-memory window. Settle = completion boundary by host semantics; gate stays silent on `event.aborted` and on a consumed `wait_user` stop. Done-refusal stays a `tool_call` interception (stopWatchdog's paneOnStop fires inside the tool call — a boundary gate is too late to stop it).
+- **Contracts package is the wire-protocol leaf**: zero-dep constants + payload types (`pi-watchdog:*` message types, event names, payload shapes), imported as a REGULAR dependency by watchdog/run-limit/tmux-subagent. This amends the "deleted: contracts indirection" decision: that verdict holds for behavior imports (graceful absence), but wire NAMES in a zero-side-effect leaf break neither loading nor absence — and the standalone raw-TS load experiment passed on pi 1.9.0 (value + type imports via node_modules symlink; negative control errors cleanly).
+- Still open: goal-mode migration remains dropped; kitmux/pi-vcc still mirror state.
+
+### v3 design (kept for the other plugins; 2b superseded by v3.1 above; V's part superseded by v3.2 gate design above)
 
 1. **V (verification-gate) and goal-mode self-gate at the boundary.** Register `agent_before_settle`; own ledger + own maxSends budget decide:
    ```ts
