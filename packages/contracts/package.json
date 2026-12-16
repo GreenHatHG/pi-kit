@@ -1,5 +1,5 @@
 {
-  "name": "@jooooody0710/pi-kit-contracts",
+  "name": "pi-kit-contracts",
   "version": "0.0.0",
   "private": true,
   "description": "Wire-protocol constants and payload types shared by pi-kit extensions (watchdog transcript message types, bus event names). Zero dependencies, zero side effects.",

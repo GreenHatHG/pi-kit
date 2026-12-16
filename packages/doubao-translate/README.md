@@ -1,4 +1,4 @@
-# pi-extension-doubao-translate
+# pi-kit-doubao-translate
 
 pi package: auto-translate assistant replies to Chinese via the doubao server.
 

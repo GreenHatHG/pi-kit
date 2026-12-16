@@ -1,5 +1,5 @@
 {
-	"name": "pi-extension-doubao-translate",
+	"name": "pi-kit-doubao-translate",
 	"version": "0.1.0",
 	"description": "pi extension: auto-translate assistant replies to Chinese via the doubao server (/zh toggles display).",
 	"main": "src/index.ts",

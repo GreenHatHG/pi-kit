@@ -1,5 +1,5 @@
 {
-	"name": "pi-extension-run-limit",
+	"name": "pi-kit-run-limit",
 	"version": "0.1.0",
 	"description": "pi extension: interrupts an over-long exchange with one steer message that forces the AI to re-examine its hypothesis or wrap up.",
 	"main": "src/index.ts",
@@ -25,7 +25,7 @@
 		]
 	},
 	"dependencies": {
-		"@jooooody0710/pi-kit-contracts": "workspace:*"
+		"pi-kit-contracts": "workspace:*"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*"

@@ -1,5 +1,5 @@
 {
-	"name": "pi-extension-tool-token-est",
+	"name": "pi-kit-tool-token-est",
 	"version": "0.1.0",
 	"description": "pi extension: shows an estimated token count and character count for every tool result in the TUI.",
 	"main": "src/index.ts",

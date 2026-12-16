@@ -1,4 +1,4 @@
-# pi-extension-tool-token-est
+# pi-kit-tool-token-est
 
 A [Pi Coding Agent](https://pi.dev) extension that shows the **estimated token count** and the **number of characters returned** for every tool result, directly in the TUI.
 
@@ -32,13 +32,13 @@ Because it works off the final tool result messages, it covers **every** tool, i
 From a local checkout:
 
 ```bash
-pi install /path/to/pi-extension-tool-token-est
+pi install /path/to/pi-kit/packages/tool-token-est
 ```
 
 Or try it without installing:
 
 ```bash
-pi -e /path/to/pi-extension-tool-token-est/src/index.ts
+pi -e /path/to/pi-kit/packages/tool-token-est/src/index.ts
 ```
 
 ## Development

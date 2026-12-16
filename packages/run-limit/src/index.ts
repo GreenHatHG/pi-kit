@@ -4,7 +4,7 @@ import {
 	DECISION_MESSAGE_TYPE,
 	FOLD_MESSAGE_TYPE,
 	STOP_MESSAGE_TYPE,
-} from "@jooooody0710/pi-kit-contracts";
+} from "pi-kit-contracts";
 import { CONTROL_TOOLS, loadEnvConfig, loopText, overrunText, type RunLimitConfig, toolLoopText } from "./config";
 import { ThinkingLoopDetector } from "./loopdetect";
 import { canonicalizeArgs, hashResult, ToolLoopDetector } from "./toolloop";

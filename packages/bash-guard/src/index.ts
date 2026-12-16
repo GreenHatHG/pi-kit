@@ -1,5 +1,5 @@
 /**
- * pi-extension-bash-guard: three jobs, all at the tool boundary.
+ * pi-kit-bash-guard: three jobs, all at the tool boundary.
  *
  * 1. Inject `[BASH OUTPUT DISCIPLINE]` once per session (see `framing.ts`), so the model writes
  *    bounded output up front.

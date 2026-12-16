@@ -78,11 +78,11 @@ export const NOT_IN_CHECK_TURN_NOTE =
 	`The watchdog check is already answered and closed — "${DECISION_CONTINUE}" means nothing here. ` +
 	`Just keep working. Use "${DECISION_DONE}" or "${DECISION_WAIT_USER}" only when you are truly finished or waiting on the user.`;
 
-// Wire names and payload shapes live in @jooooody0710/pi-kit-contracts — run-limit and tmux-subagent
+// Wire names and payload shapes live in pi-kit-contracts — run-limit and tmux-subagent
 // import the same constants, so a rename breaks their typecheck too. DECISION_ENTRY_TYPE has no external
 // consumer yet, so it stays local.
 export const DECISION_ENTRY_TYPE = "pi-watchdog:decision";
-export type { ExternalCheckAnswer, ExternalCheckEvent } from "@jooooody0710/pi-kit-contracts";
+export type { ExternalCheckAnswer, ExternalCheckEvent } from "pi-kit-contracts";
 export {
 	CONTINUATION_MESSAGE_TYPE,
 	DECISION_MESSAGE_TYPE,
@@ -90,7 +90,7 @@ export {
 	STOP_MESSAGE_TYPE,
 	WATCHDOG_CHECK_EVENT,
 	WATCHDOG_STOPPED_EVENT,
-} from "@jooooody0710/pi-kit-contracts";
+} from "pi-kit-contracts";
 
 export const DECISION_NOTE_MAX_CHARS = 200;
 

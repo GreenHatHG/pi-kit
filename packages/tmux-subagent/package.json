@@ -1,5 +1,5 @@
 {
-	"name": "pi-extension-subagent",
+	"name": "pi-kit-tmux-subagent",
 	"version": "1.0.2",
 	"description": "pi extension: the spawn_sub tool. Delegate multi-step or context-heavy tasks to a pi sub-agent isolated in tmux; the deliverable is written to /tmp/pi-sub-<name>/result.md.",
 	"main": "src/index.ts",
@@ -30,7 +30,7 @@
 		]
 	},
 	"dependencies": {
-		"@jooooody0710/pi-kit-contracts": "workspace:*",
+		"pi-kit-contracts": "workspace:*",
 		"typebox": "^1.3.7"
 	},
 	"peerDependencies": {

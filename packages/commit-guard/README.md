@@ -1,4 +1,4 @@
-# pi-commit-guard
+# pi-kit-commit-guard
 
 A [pi](https://github.com/earendil-works/pi-coding-agent) extension that keeps commits minimal by watching the working diff vs `HEAD`.
 
@@ -18,14 +18,14 @@ By design (settled in a review with the author): mid-run blocking creates deadlo
 ## Install (global)
 
 ```bash
-pi install /path/to/pi-commit-guard
+pi install /path/to/pi-kit/packages/commit-guard
 ```
 
 Or add to `~/.pi/agent/settings.json`:
 
 ```json
 {
-	"packages": ["/path/to/pi-commit-guard"]
+	"packages": ["/path/to/pi-kit/packages/commit-guard"]
 }
 ```
 

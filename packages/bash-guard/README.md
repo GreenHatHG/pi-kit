@@ -1,4 +1,4 @@
-# pi-extension-bash-guard
+# pi-kit-bash-guard
 
 A pi extension that catches "big output" from bash/powershell and returns only a few key lines + the
 full-output path on disk + **write-it-right advice based on the command type**; blocks unbounded scans
@@ -276,7 +276,7 @@ Env vars act as **new-session seed values** (a saved session config wins):
 | `PI_BASH_GUARD_PREVIEW_HEAD` | `20` | head preview lines |
 | `PI_BASH_GUARD_PREVIEW_TAIL` | `15` | tail preview lines (on success) |
 | `PI_BASH_GUARD_ERROR_TAIL` | `25` | tail preview lines (on failure) |
-| `PI_BASH_GUARD_MODE` | — | not a seed value: read from the env on **every** tool call. `advisor` = read-only fence; any other non-empty value = block all bash (fail closed). Set by the sub-agent launcher (see `pi-extension-tmux-subagent`), never persisted into the session |
+| `PI_BASH_GUARD_MODE` | — | not a seed value: read from the env on **every** tool call. `advisor` = read-only fence; any other non-empty value = block all bash (fail closed). Set by the sub-agent launcher (see `pi-kit-tmux-subagent`), never persisted into the session |
 
 Status bar: shows `🛡 bash-guard` when enabled, `🛡 bash-guard ×N` after interceptions. In a fenced
 process it shows `🛡 read-only` and `🛡 read-only ×N` (fence blocks only).
@@ -364,7 +364,7 @@ process it shows `🛡 read-only` and `🛡 read-only ×N` (fence blocks only).
 
 ## Development
 
-Run from this directory, or from the workspace root with `pnpm --filter pi-extension-bash-guard <script>`.
+Run from this directory, or from the workspace root with `pnpm --filter pi-kit-bash-guard <script>`.
 
 ```bash
 pnpm install

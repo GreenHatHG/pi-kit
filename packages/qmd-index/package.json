@@ -1,5 +1,5 @@
 {
-	"name": "pi-extension-qmd-index",
+	"name": "pi-kit-qmd-index",
 	"version": "0.1.0",
 	"description": "pi extension: re-runs a full qmd update + embed when the agent settles after editing files.",
 	"main": "src/index.ts",

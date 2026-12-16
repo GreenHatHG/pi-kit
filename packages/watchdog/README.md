@@ -1,4 +1,4 @@
-# pi-extension-watchdog
+# pi-kit-watchdog
 
 Pi Coding Agent插件：解决明明输出还没有结束，但是 api 的流式输出就是完成了，只有发继续才能接着输出。会注册一个工具到主 agent。
 
@@ -222,7 +222,7 @@ pi.registerTool({
 
 ```bash
 # npm 渠道
-pi install npm:pi-extension-watchdog
+pi install npm:pi-kit-watchdog
 
 # 或 git 渠道（pi 会自动装依赖；默认跟踪默认分支，pi update 时随之更新）
 pi install git:github.com/GreenHatHG/pi-extension-watchdog
@@ -234,7 +234,7 @@ pi install git:github.com/GreenHatHG/pi-extension-watchdog@v1.1.0
 pi -e .
 ```
 
-装完在 pi 里用 `/reload` 热加载（不用重启 pi 就能让插件生效）。已安装的包可用 `pi list` 查看、`pi remove npm:pi-extension-watchdog` 卸载。
+装完在 pi 里用 `/reload` 热加载（不用重启 pi 就能让插件生效）。已安装的包可用 `pi list` 查看、`pi remove npm:pi-kit-watchdog` 卸载。
 
 不想装包管理，也可以手动拷贝单文件：
 

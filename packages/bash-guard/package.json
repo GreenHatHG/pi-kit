@@ -1,5 +1,5 @@
 {
-	"name": "pi-extension-bash-guard",
+	"name": "pi-kit-bash-guard",
 	"version": "0.1.0",
 	"description": "pi extension: guards large bash/powershell output, returns only a few key lines plus a rewrite hint, and injects output discipline at session start.",
 	"main": "src/index.ts",

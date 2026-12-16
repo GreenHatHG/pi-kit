@@ -1,5 +1,5 @@
 {
-	"name": "metrics",
+	"name": "pi-kit-metrics",
 	"version": "0.7.1",
 	"description": "pi extension: elapsed-time spinner plus an on-stop TPS/TTFT/cost summary line per run.",
 	"type": "module",

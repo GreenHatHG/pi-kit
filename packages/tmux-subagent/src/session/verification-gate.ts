@@ -17,7 +17,7 @@ import {
 	STOP_MESSAGE_TYPE,
 	WATCHDOG_STOPPED_EVENT,
 	type WatchdogStoppedPayload,
-} from "@jooooody0710/pi-kit-contracts";
+} from "pi-kit-contracts";
 import { FAIL_SOFT_LIMIT, ROUND_LIMIT, resolveVerification, type VerificationSettings } from "../core/config";
 import { resolveProcessRole } from "../core/pane";
 import { onEvent } from "../registry";

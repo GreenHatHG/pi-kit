@@ -1,5 +1,5 @@
 {
-	"name": "pi-commit-guard",
+	"name": "pi-kit-commit-guard",
 	"version": "0.1.0",
 	"description": "pi extension: watches the working diff vs HEAD, coaches the model to split work into minimal reviewable batches, and reports over-limit results to the user at run end. Never blocks the agent.",
 	"main": "src/index.ts",

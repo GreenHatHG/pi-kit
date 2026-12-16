@@ -1,4 +1,4 @@
-# pi-extension-run-limit
+# pi-kit-run-limit
 
 pi extension: interrupts an over-long exchange with one steer message that forces the AI to re-examine its hypothesis or wrap up.
 

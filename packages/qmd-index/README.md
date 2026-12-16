@@ -1,4 +1,4 @@
-# pi-extension-qmd-index
+# pi-kit-qmd-index
 
 pi extension: keeps the [qmd](https://github.com/tospm/qmd) index fresh. When the agent edits files with `write`/`edit`, the dirty paths are collected; once the agent settles (`agent_settled`), it runs a full `qmd update` then `qmd embed`, and shows a summary parsed from qmd's output, e.g. `Files: 2 new, 1 updated · Vectors: 30 added` (or `Files: no changes · Vectors: up to date`). Dirty paths are flushed on `session_shutdown` too.
 

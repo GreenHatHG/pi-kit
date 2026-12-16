@@ -1,4 +1,4 @@
-# pi-extension-subagent
+# pi-kit-tmux-subagent
 
 pi 插件：`spawn_sub` 工具。把多步、耗时久或上下文很重的任务委派给一个隔离运行的 pi 子 agent（跑在专用 socket 的 tmux 会话里），主会话零 token 等待完成信号，然后读取交付物 `/tmp/pi-sub-<name>/result.md`。
 
@@ -198,7 +198,7 @@ advisor 早期是「自包含 context + 简报」的流程，靠 pi-vcc 把主�
 
 刹车的逃生口是用户本人：pi 的 `input` 事件带来源标记（`interactive` / `rpc` / `extension`），只有不是 `extension` 的那才开新 burst——预算重开，被自己的门卡死这种事不会发生。用来源标记而不是猜消息内容，是因为别的扩展也会往主会话里 `sendUserMessage`（goal-mode 的续跑、watchdog、本门自己的消息），那些都不算“用户决定”，也不会因为多插一条就把用户刚才的授权顶掉。
 
-验证子 agent 的工具白名单是 `read` / `bash` / `edit` / `deliverable_append`（+ watchdog 路径的 `watchdog_decide`）。edit 会经 write-fence 拦住：verifier 只能编辑交付文件本身（result.md 路径），改别的地方会被 block，算是把“不许改项目”从只靠 prompt 约束升级成了硬防线；交付报告用 `deliverable_append` 逐节追加。**残余风险**：verifier 要跑 build/test，所以 bash 不能像 advisor 那样收只读（build 产物要写盘），verifier 用 bash 重定向写项目文件没有防线——这与 Claude Code 原版一致（原版同样只靠 prompt 约束 bash）。如果后续给 pi-extension-bash-guard 加一个 verifier 档位（允许 build/test/写 /tmp、拦项目目录写），这里接入即可。
+验证子 agent 的工具白名单是 `read` / `bash` / `edit` / `deliverable_append`（+ watchdog 路径的 `watchdog_decide`）。edit 会经 write-fence 拦住：verifier 只能编辑交付文件本身（result.md 路径），改别的地方会被 block，算是把“不许改项目”从只靠 prompt 约束升级成了硬防线；交付报告用 `deliverable_append` 逐节追加。**残余风险**：verifier 要跑 build/test，所以 bash 不能像 advisor 那样收只读（build 产物要写盘），verifier 用 bash 重定向写项目文件没有防线——这与 Claude Code 原版一致（原版同样只靠 prompt 约束 bash）。如果后续给 pi-kit-bash-guard 加一个 verifier 档位（允许 build/test/写 /tmp、拦项目目录写），这里接入即可。
 
 edit/deliverable_append 还有第二道闸门：**payload 限长**（`--pi-kit-chunk-chars`，字符数，启动时由 `paneFlags` 写入面板命令，默认 4000；运维可用环境变量 `PI_SUB_WRITE_CHUNK_CHARS` 在主会话覆盖，它只被读一次并变成参数传下去）。一次 deliverable_append 的 `content` 或一次 edit 的 `edits[].newText` 之和超过上限会被 block，原因里写明上限和分块协议。背景：tool call 参数是模型输出，某些 API 在请求到达本机之前就拒掉超大参数——模型看不到任何报错，整轮静默失败、交付物一个字都没写。限长把这种死法变成可见、可重试的 block（只要 API 还能承载这次调用）。配套的写作协议在三个模式的 brief 和 verifier system prompt 里：**用 `deliverable_append` 逐节追加**（无 path 参数，天然只写交付文件；首次调用创建文件，之后每次在末尾追加一节，每节一次调用；修正已写内容用 edit），守协议的调用永远碰不到闸门；上限设成无效值（如 `0`、`abc`）等于关闭闸门。追加的结果回显文件尾部（`Ends with: …`），模型可以据此发现并修剪重试导致的重复小节（append 不幂等，crash 恰好落在写入与结果返回之间时可能重发同一节）。pi 自带的 write 工具在所有子 agent 模式里都被排除（`--exclude-tools write` / 白名单不含 write）：整文件 payload 是文档化的失败大户（输出截断导致 content 缺失/半截），逐节追加是唯一写法。
 
@@ -267,7 +267,7 @@ API 对同样的对话前缀会缓存折扣价，但缓存有过期时间。委�
 推荐用 pi 的包管理器安装（会自动跑 `npm install`，装好依赖）：
 
 ```bash
-pi install npm:pi-extension-subagent
+pi install npm:pi-kit-tmux-subagent
 ```
 
 也可以从 GitHub 直接装（任选一种，`pi install` 写入全局设置，`-l` 写入项目设置）：
@@ -281,15 +281,15 @@ pi install git:github.com/GreenHatHG/pi-extension-tmux-subagent@v1.0.0
 临时试用（不写入设置，只对本次运行生效）：
 
 ```bash
-pi -e npm:pi-extension-subagent
+pi -e npm:pi-kit-tmux-subagent
 ```
 
 管理命令：
 
 ```bash
 pi list                          # 查看已安装的包
-pi update npm:pi-extension-subagent   # 更新这个包
-pi remove npm:pi-extension-subagent   # 卸载
+pi update npm:pi-kit-tmux-subagent   # 更新这个包
+pi remove npm:pi-kit-tmux-subagent   # 卸载
 ```
 
 安装后重启 pi（或 `/reload`）即可生效。
