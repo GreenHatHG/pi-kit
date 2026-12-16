@@ -1,4 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+	CONTINUATION_MESSAGE_TYPE,
+	DECISION_MESSAGE_TYPE,
+	FOLD_MESSAGE_TYPE,
+	STOP_MESSAGE_TYPE,
+} from "@jooooody0710/pi-kit-contracts";
 import { CONTROL_TOOLS, loadEnvConfig, loopText, overrunText, type RunLimitConfig, toolLoopText } from "./config";
 import { ThinkingLoopDetector } from "./loopdetect";
 import { canonicalizeArgs, hashResult, ToolLoopDetector } from "./toolloop";
@@ -295,7 +301,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		currentCtx = ctx;
 		if (event.message.role === "custom") {
 			const ct = (event.message as { customType?: string }).customType;
-			if (ct === "pi-watchdog:nudge") {
+			if (ct === DECISION_MESSAGE_TYPE) {
 				watchdogFrozen = true;
 				// Commit pre-freeze tool time now so its later end cannot count the frozen span.
 				if (toolStartedAt !== null) {
@@ -303,7 +309,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 					workMs += Date.now() - toolStartedAt;
 					toolStartedAt = null;
 				}
-			} else if (ct === "pi-watchdog:continuation" || ct === "pi-watchdog:stopped" || ct === "pi-watchdog:fold")
+			} else if (ct === CONTINUATION_MESSAGE_TYPE || ct === STOP_MESSAGE_TYPE || ct === FOLD_MESSAGE_TYPE)
 				watchdogFrozen = false;
 			return;
 		}

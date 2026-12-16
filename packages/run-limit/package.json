@@ -24,6 +24,9 @@
 			"./src/index.ts"
 		]
 	},
+	"dependencies": {
+		"@jooooody0710/pi-kit-contracts": "workspace:*"
+	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*"
 	},
