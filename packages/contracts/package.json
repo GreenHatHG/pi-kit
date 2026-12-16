@@ -2,7 +2,7 @@
   "name": "@jooooody0710/pi-kit-contracts",
   "version": "0.0.0",
   "private": true,
-  "description": "Types-only contracts for pi-kit cross-extension events. Zero runtime code.",
+  "description": "Wire-protocol constants and payload types shared by pi-kit extensions (watchdog transcript message types, bus event names). Zero dependencies, zero side effects.",
   "license": "MIT",
   "types": "src/index.ts",
   "main": "src/index.ts"
