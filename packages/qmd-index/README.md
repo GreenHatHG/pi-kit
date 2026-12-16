@@ -24,3 +24,5 @@ Register in pi's `settings.json` packages array:
 - Status shows a generic "updating index…" (no file counts); the entry after completion carries the parsed qmd summary. Failures notify with the last 400 chars of qmd output.
 
 Inside an SRT sandbox (`ENCLAVE_SANDBOX=1`), qmd must run via the `enclave unboxexec` hop; the auto-detected default handles this, or set `QMD_INDEX_COMMAND` explicitly.
+
+See the [current migration and operating note](../../docs/ai-context/handovers/qmd-index/20261216-qmd-index-migration.md) and the [original historical handover](../../docs/ai-context/archive/qmd-index/INDEX.md).

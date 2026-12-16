@@ -149,8 +149,7 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
 advisor 早期是「自包含 context + 简报」的流程，靠 pi-vcc 把主会话压缩成摘要（`advisor.vccCli`）再让子 agent 取证。
 现在改成 `pi --fork`：子面板直接读主会话 jsonl 的原始 transcript（每条工具输入与输出都在），所以压缩摘要与 recall CLI
-都已删除，`vccCli` 配置项也不再被任何代码读取。判断的取材方式因此变成：① 读 fork 进来的历史；② 用 `read` 打开具体文件；
-③ 需要时用 bash 核实（例如 `grep -n`、`sed -n 'A,Bp'`、`head`/`tail`）——注意 ③ 目前没有任何围栏（见上一节）。
+都已删除，`vccCli` 配置项也不再被任何代码读取。The advisor judges only the forked transcript and returns its decision through `submit_verdict`. It has no file or shell tools. The main agent must collect any extra evidence before calling advisor.
 
 ## web_research（默认开启）
 

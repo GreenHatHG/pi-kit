@@ -68,6 +68,10 @@ pnpm typecheck   # tsc --noEmit
 pnpm check:biome # lint + format
 ```
 
+## Design history
+
+See the [current migration note](../../docs/ai-context/handovers/commit-guard/20261215-commit-guard-migration.md) for current design rules and the [historical archive](../../docs/ai-context/archive/commit-guard/INDEX.md) for the original handover.
+
 ## License
 
 MIT

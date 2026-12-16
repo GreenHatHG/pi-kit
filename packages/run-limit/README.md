@@ -17,6 +17,17 @@ Coding agents fail slow: a debugging exchange can grind for 30–80 minutes afte
   - text forces a checkpoint: state the current root-cause hypothesis (file:line) + the single cheapest test, wrap up if done, and never start a new line of investigation without stating why.
 - Fires at most twice per exchange. Only a new real user message resets the clock.
 
+### How work time is counted
+
+The client sees when stream deltas arrive. It cannot tell how much of each gap came from model generation, buffering, or the network. The 60s cutoff is a counting rule, not proof of a network failure.
+
+- `workMs` holds confirmed work. `pendingMs` holds time since the latest stream delta until another delta or the stream end confirms it.
+- A 1s timer updates pending time and checks confirmed work. Pending stream time can appear in the status but cannot fire the fuse. Once the timer sees a stream gap over 60s, it clears pending time.
+- TTFT and idle time do not count. Open tools count while they run, so a hung tool can still trip the fuse.
+- Delegation calls and `tmux wait-for` waits are excluded. Watchdog check turns freeze counting without resetting the exchange budget.
+
+The default budget is 30 minutes of confirmed work. Older timing rules and research proposals are kept in the [historical archive](../../docs/ai-context/archive/run-limit/INDEX.md); this README and the [current knowledge map](../../docs/ai-context/handovers/run-limit/20261213-comment-cleanup-knowledge-map.md) describe current behavior.
+
 ### Repeated-identical-call breaker
 
 A third tripwire for a third failure mode: the model makes the SAME tool call over and over and

@@ -3,7 +3,7 @@ created_at: 2026-12-16
 updated_at: 2026-12-16
 topic: pi-extension-metrics-migration
 status: resolved
-affected_modules: [packages/pi-extension-metrics, docs/migration-plan.md]
+affected_modules: [packages/metrics, docs/migration-plan.md]
 tags: [pi-metrics, migration, batch-5, trimmed-migration, on-stop, strict-flags, knip, biome, real-pi, tui-mode, tmux-capture]
 ---
 
@@ -12,7 +12,7 @@ tags: [pi-metrics, migration, batch-5, trimmed-migration, on-stop, strict-flags,
 ## 1. Context & Problem
 
 Batch 5+ of `docs/migration-plan.md`, last observability package: re-home
-`~/Projects/maplezzk-pi-extensions/packages/pi-metrics` into `packages/pi-extension-metrics`.
+`~/Projects/maplezzk-pi-extensions/packages/pi-metrics` into `packages/metrics`.
 Unlike the earlier migrations (behavior unchanged), the user asked for a **trimmed** migration:
 "只迁移用到的那部分代码" (only the used code), no multi-language, no commit handling.
 
@@ -61,7 +61,7 @@ Unlike the earlier migrations (behavior unchanged), the user asked for a **trimm
 ### Checks (all green, 2026-12-16)
 
 ```bash
-cd packages/pi-extension-metrics && pnpm typecheck && pnpm check:biome && pnpm test   # 37/37
+cd packages/metrics && pnpm typecheck && pnpm check:biome && pnpm test   # 37/37
 cd ../.. && pnpm knip                                                                # silent
 ```
 

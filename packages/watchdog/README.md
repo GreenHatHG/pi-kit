@@ -272,7 +272,7 @@ mkdir -p .pi/extensions && cp index.ts .pi/extensions/watchdog.ts
 
 ## 更新日志
 
-参见 [CHANGELOG.md](./CHANGELOG.md)。
+参见 [CHANGELOG.md](../../docs/ai-context/archive/watchdog/CHANGELOG.md)。
 
 ## 项目支持
 

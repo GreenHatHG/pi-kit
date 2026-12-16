@@ -3,5 +3,6 @@ pre-commit:
   commands:
     biome:
       root: "packages/watchdog"
+      glob: "**/*.{js,jsx,ts,tsx,json,jsonc}"
       run: pnpm exec biome check --write --staged
       stage_fixed: true

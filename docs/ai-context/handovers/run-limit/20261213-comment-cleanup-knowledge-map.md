@@ -43,7 +43,7 @@ tags: [run-limit, comments, landmines, typescript, biome, knip, design-intent]
 - **Delivery model**: every breaker aborts first, queues a custom steer, and delivers it from `agent_settled`. A persisted custom message alone is not proof of recovery; a later assistant response is required.
 - **Detector design**: tool identity includes tool name, canonical args, result hash, error flag, and assistant round. Thinking detection splits sentences, normalizes case/punctuation/space, filters short/key-value chunks, supports CJK, and bounds carry/sample memory.
 - **Configuration**: `PI_RUN_LIMIT` is strict key=value input. `maxrun`, `maxrep`, and `maxcall` accept zero as off; `message` takes the rest of the line; malformed values produce a visible error and disable the fuse.
-- User-facing behavior and examples remain in `packages/run-limit/README.md`. Original incident details remain in the source package's handovers and in the migrated regression tests.
+- User-facing behavior and examples remain in `packages/run-limit/README.md`. Original incident details and timing research are preserved in the [historical archive](../../archive/run-limit/INDEX.md); old rules there do not replace current guidance.
 
 ### Minimal Code / Command Reference
 

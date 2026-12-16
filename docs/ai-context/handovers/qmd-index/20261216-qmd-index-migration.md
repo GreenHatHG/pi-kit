@@ -101,7 +101,7 @@ never overlap a full rescan.
   lock or real qmd.
 - ALWAYS register the extension via `settings.json` `"packages"` array, not `"extensions"`.
 
-### Migrated knowledge (now lives in this doc + README; original handover stays in `~/Projects/pi-qmd-index/docs/ai-context/handovers/` until the old package is retired)
+### Migrated knowledge (current guidance here and in README; the original handover is preserved in the [historical archive](../../archive/qmd-index/INDEX.md))
 
 - Design: machine-wide lock (concurrent pi agents, full rescan), flush-on-settle batching,
   summary parsing contract, sandbox hop invocation, install path.

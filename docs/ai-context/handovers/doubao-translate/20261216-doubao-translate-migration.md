@@ -124,12 +124,14 @@ full translation path end-to-end.
   (visible path only via `buildContextEntries()`, last 20 replies — abandoned branches after
   /tree sit at the file tail and would win a `getEntries()` scan), manual `/translate`
   turning display on, status footer lifecycle (3s success linger, 10s failure hint).
-- Verification recipe (tmux capture, the same as tool-token-est's).
+- **Transport and batching**: keep `service: "1"` for the AI channel. Machine-channel output is not a substitute. Merge table cell maps across batches so a later batch cannot drop earlier cell translations.
+- **Visible reply selection**: `/translate` and `/zh` backfill use `buildContextEntries()`. `/tree` navigation does not emit per-message replay events; successful translation of an abandoned branch can look like failure. Manual `/translate` allows tool-call messages, while auto/backfill reject real tool calls.
+- **List rendering**: compare original and translated list markers at the same indentation. A trailing nested bullet must not hide the parent ordered list; keep the delimiter switch that starts a new translated list.
+- Verification recipe (tmux capture, the same as tool-token-est's). Original incident records are preserved in the [historical archive](../../archive/doubao-translate/INDEX.md).
 
 ## 4. Hard Constraints for Future AI
 
-- NEVER translate thinking blocks, tool calls, or mid-turn progress text — only the last
-  text block of a tool-call-free assistant message (watchdog_decide exempt).
+- NEVER translate thinking blocks or tool calls. Automatic translation and `/zh` backfill use only the last text block of an assistant message without real tool calls (`watchdog_decide` exempt). Manual `/translate` may use the last text block of a tool-call message on the visible path; keep its force-mode bypass.
 - NEVER let a request body exceed the 9000-char AI-channel cap, and never split mid-sentence.
 - KEEP the client timeout (300s) >= the server's wait; KEEP the health poll retry-once
   semantics (no infinite polling loops).
