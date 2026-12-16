@@ -70,8 +70,11 @@ function mockPi() {
 		sent,
 		warnings,
 		entries,
-		settle: () => fire(lifecycle, "agent_settled", {}, ctx),
+		settle: (aborted = false) => fire(lifecycle, "agent_settled", { aborted }, ctx),
 		start: () => fire(lifecycle, "session_start", {}, ctx),
+		/** A saved transcript message: this is how the gate tracks the watchdog's check window. */
+		messageStart: (customType: string) =>
+			fire(bus, "message_start", { type: "message_start", message: { role: "custom", customType } }),
 		input: (source: string) => fire(lifecycle, "input", { type: "input", source }, ctx),
 		/** Fire the tool_call handlers and return the refusal, if any handler produced one. */
 		async callTool(toolName: string, input: Record<string, unknown> = {}) {
@@ -101,21 +104,21 @@ function round(gate: VerificationGate, verdict: "PASS" | "FAIL" | "PARTIAL", fil
 	gate.recordVerdictFromReport();
 }
 
-describe("verification gate × watchdog check turn", () => {
+describe("verification gate × watchdog check window", () => {
 	test("done during a watchdog check turn is never refused (the deadlock fix)", async () => {
 		const rt = mockPi();
 		setupVerificationGate(rt.pi);
 		await rt.change();
-		rt.pi.events.emit("watchdog:state", { running: true, checkTurn: true });
+		rt.messageStart("pi-watchdog:nudge");
 		expect(await rt.callTool("watchdog_decide", { decision: "done" })).toBeUndefined();
 	});
 
-	test("the check turn closing re-arms the refusal in a normal turn", async () => {
+	test("the check window closing re-arms the refusal in a normal turn", async () => {
 		const rt = mockPi();
 		setupVerificationGate(rt.pi);
 		await rt.change();
-		rt.pi.events.emit("watchdog:state", { running: true, checkTurn: true });
-		rt.pi.events.emit("watchdog:state", { running: true, checkTurn: false });
+		rt.messageStart("pi-watchdog:nudge");
+		rt.messageStart("pi-watchdog:continuation");
 		const refused = await rt.callTool("watchdog_decide", { decision: "done" });
 		expect(refused?.block).toBe(true);
 	});
@@ -124,9 +127,9 @@ describe("verification gate × watchdog check turn", () => {
 		const rt = mockPi();
 		setupVerificationGate(rt.pi);
 		await rt.change();
-		rt.pi.events.emit("watchdog:state", { running: true, checkTurn: true });
+		rt.messageStart("pi-watchdog:nudge");
 		await rt.callTool("watchdog_decide", { decision: "done" });
-		rt.pi.events.emit("watchdog:stopped", { reason: "ai-stop", suspended: false });
+		rt.pi.events.emit("watchdog:stopped", { reason: "ai-stop", decision: "done", suspended: false });
 		await rt.settle();
 		expect(rt.sent).toHaveLength(1);
 		expect(rt.sent[0]!.text).toContain("unverified");
@@ -183,15 +186,25 @@ describe("verification gate × settle message", () => {
 		expect(rt.sent).toHaveLength(0);
 	});
 
-	test("while a watchdog drives, a mid-task settle stays silent; its done settle speaks", async () => {
+	test("a wait_user stop is not a completion: the gate stays silent until a real one", async () => {
 		const rt = mockPi();
 		setupVerificationGate(rt.pi);
 		await rt.change();
-		rt.pi.events.emit("watchdog:state", { running: true });
+		rt.pi.events.emit("watchdog:stopped", { reason: "ai-stop", decision: "wait_user", suspended: true });
 		await rt.settle();
+		expect(rt.sent).toHaveLength(0); // the model deliberately waited on the user; do not speak into the pause
+		rt.pi.events.emit("watchdog:stopped", { reason: "ai-stop", decision: "done", suspended: false });
+		await rt.settle();
+		expect(rt.sent).toHaveLength(1);
+	});
+
+	test("an aborted settle is the user acting, not the model finishing: quiet", async () => {
+		const rt = mockPi();
+		setupVerificationGate(rt.pi);
+		await rt.change();
+		await rt.settle(true);
 		expect(rt.sent).toHaveLength(0);
-		rt.pi.events.emit("watchdog:stopped", { reason: "ai-stop", suspended: false });
-		await rt.settle();
+		await rt.settle(false);
 		expect(rt.sent).toHaveLength(1);
 	});
 

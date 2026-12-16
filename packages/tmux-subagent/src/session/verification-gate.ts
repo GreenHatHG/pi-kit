@@ -10,6 +10,14 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isEditToolResult, isWriteToolResult } from "@earendil-works/pi-coding-agent";
+import {
+	CONTINUATION_MESSAGE_TYPE,
+	DECISION_MESSAGE_TYPE,
+	FOLD_MESSAGE_TYPE,
+	STOP_MESSAGE_TYPE,
+	WATCHDOG_STOPPED_EVENT,
+	type WatchdogStoppedPayload,
+} from "@jooooody0710/pi-kit-contracts";
 import { FAIL_SOFT_LIMIT, ROUND_LIMIT, resolveVerification, type VerificationSettings } from "../core/config";
 import { resolveProcessRole } from "../core/pane";
 import { onEvent } from "../registry";
@@ -180,14 +188,15 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 	const state = emptyState();
 	const isMain = resolveProcessRole().kind === "main";
 
-	// runtime only, never in the ledger
-	let watchdogSeen = false;
-	let watchdogRunning = false;
-	// A watchdog check turn blocks every tool except watchdog_decide, so a "run verification" demand
-	// there is unsatisfiable (done × verification deadlock): let done pass and re-deliver the demand
-	// in the post-stop settle, where tools work again.
-	let watchdogCheckTurn = false;
-	let aiDeclaredDone = false;
+	// runtime only, never in the ledger. The watchdog's check window is tracked from public transcript
+	// artifacts (same source run-limit freezes on), so there is no state handshake and no
+	// registration-order dependency. A check turn blocks every tool except watchdog_decide, so a "run
+	// verification" demand there is unsatisfiable (done × verification deadlock): let done pass and
+	// re-deliver the demand in the post-stop settle, where tools work again.
+	let checkWindowOpen = false;
+	// A wait_user stop is the model deliberately waiting on the user: not a completion, so the gate
+	// must not speak into that pause. Consumed by the next settle.
+	let waitUserStop = false;
 
 	function record(entry: LedgerEntry): void {
 		pi.appendEntry(ENTRY_TYPE, entry);
@@ -260,7 +269,7 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 				if (e.toolName === "watchdog_decide") {
 					if (e.input?.decision !== "done") return undefined;
 					// a check turn has no usable tools: the demand goes out in the post-stop settle instead
-					if (watchdogCheckTurn) return undefined;
+					if (checkWindowOpen) return undefined;
 					const doneMsg = refuseDone(state, cfg);
 					if (doneMsg) return limitMessage(doneMsg);
 					// the wrap-up goes through (blocking it would wedge the session), so warn the user here
@@ -286,13 +295,15 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 				where: "session/verification-gate.ts:settle message",
 				note: "On the completion settle with unverified non-trivial changes: one coalesced message per burst, rendered from live state",
 			},
-			async (_event: unknown, _ctx: ExtensionContext) => {
-				// the settle right after a done signal is the completion settle
-				const doneSettle = aiDeclaredDone;
-				aiDeclaredDone = false;
-				// while the watchdog drives, other settles are mid-task work or a dropped stream, so only the
-				// done settle counts; with no running watchdog this settle is the only completion signal left
-				if (!doneSettle && watchdogSeen && watchdogRunning) return;
+			async (event: unknown, _ctx: ExtensionContext) => {
+				// a user abort is the user acting, not the model finishing: stay quiet
+				if ((event as { aborted?: boolean } | undefined)?.aborted === true) return;
+				// pi only settles when no boundary handler requested a continuation, so this settle IS a
+				// completion boundary; a wait_user stop is the one model-driven stop that is not one
+				if (waitUserStop) {
+					waitUserStop = false;
+					return;
+				}
 
 				const cfg = resolveVerification();
 				if (!cfg.enabled) return;
@@ -340,26 +351,31 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 			"session_start",
 			{
 				where: "session/verification-gate.ts:replay",
-				note: "Rebuild the ledger from session entries on start/resume/reload, then sync watchdog state",
+				note: "Rebuild the ledger from session entries on start/resume/reload",
 			},
 			(_event: unknown, ctx: ExtensionContext) => {
 				replay(ctx);
-				// a resumed session starts blind: the query makes a loaded watchdog re-broadcast synchronously
-				pi.events.emit("watchdog:state:query", {});
 			},
 		);
 	}
 
-	pi.events.on("watchdog:state", (event: unknown) => {
-		watchdogSeen = true;
-		const e = event as { running?: boolean; checkTurn?: boolean } | undefined;
-		watchdogRunning = e?.running === true;
-		watchdogCheckTurn = e?.checkTurn === true;
+	// Watchdog check windows are read from public transcript artifacts, like run-limit's freeze: the
+	// nudge message opens the window, the terminal markers close it. A resumed session starts with no
+	// live window, which matches the watchdog (its window state is in-memory too).
+	pi.events.on("message_start", (event: unknown) => {
+		const m = (event as { message?: { role?: string; customType?: string } } | undefined)?.message;
+		if (m?.role !== "custom") return;
+		if (m.customType === DECISION_MESSAGE_TYPE) checkWindowOpen = true;
+		else if (
+			m.customType === CONTINUATION_MESSAGE_TYPE ||
+			m.customType === STOP_MESSAGE_TYPE ||
+			m.customType === FOLD_MESSAGE_TYPE
+		)
+			checkWindowOpen = false;
 	});
-	pi.events.on("watchdog:stopped", (event: unknown) => {
-		watchdogSeen = true;
-		const e = event as { reason?: string } | undefined;
-		if (e?.reason === "ai-stop") aiDeclaredDone = true;
+	pi.events.on(WATCHDOG_STOPPED_EVENT, (event: unknown) => {
+		const e = event as WatchdogStoppedPayload | undefined;
+		if (e?.reason === "ai-stop" && e.decision === "wait_user") waitUserStop = true;
 	});
 
 	return {
