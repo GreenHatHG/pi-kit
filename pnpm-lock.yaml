@@ -77,7 +77,7 @@ importers:
         specifier: ^5.0.1
         version: 5.1.0(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(jiti@2.7.0)(yaml@2.9.0))
 
-  packages/pi-extension-metrics:
+  packages/metrics:
     dependencies:
       '@earendil-works/pi-ai':
         specifier: '*'

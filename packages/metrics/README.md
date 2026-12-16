@@ -1,4 +1,4 @@
-# pi-extension-metrics
+# metrics
 
 pi extension: an elapsed-time spinner plus one TPS/TTFT/cost summary line when the agent fully stops.
 
