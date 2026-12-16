@@ -1,0 +1,44 @@
+{
+	"name": "pi-extension-qmd-index",
+	"version": "0.1.0",
+	"description": "pi extension: re-runs a full qmd update + embed when the agent settles after editing files.",
+	"main": "src/index.ts",
+	"keywords": [
+		"pi-package",
+		"pi",
+		"pi-extension",
+		"qmd",
+		"rag",
+		"index",
+		"coding-agent"
+	],
+	"license": "MIT",
+	"files": [
+		"src",
+		"README.md"
+	],
+	"pi": {
+		"extensions": [
+			"./src/index.ts"
+		]
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.14",
+		"@earendil-works/pi-tui": "^1.5.2",
+		"@types/node": "^22.20.3",
+		"typescript": "^7.0.2",
+		"vitest": "^5.0.1"
+	},
+	"scripts": {
+		"format": "biome format --write .",
+		"lint": "biome lint .",
+		"check:biome": "biome check .",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"typecheck": "tsc --noEmit"
+	},
+	"type": "commonjs"
+}
