@@ -21,7 +21,6 @@ function resultText(result: any): string {
 }
 
 beforeEach(() => {
-	delete process.env.PI_BASH_GUARD_HINT; // keep my dev-shell settings out of the test run
 	vi.resetModules();
 });
 
