@@ -30,11 +30,11 @@
 		]
 	},
 	"dependencies": {
-		"pi-kit-contracts": "workspace:*",
-		"typebox": "^1.3.7"
+		"pi-kit-contracts": "workspace:*"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": "*"
+		"@earendil-works/pi-coding-agent": "*",
+		"typebox": "*"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.14",

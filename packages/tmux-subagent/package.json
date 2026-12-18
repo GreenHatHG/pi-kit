@@ -32,12 +32,12 @@
 	"dependencies": {
 		"pi-kit-bash-guard": "workspace:*",
 		"pi-kit-config": "workspace:*",
-		"pi-kit-contracts": "workspace:*",
-		"typebox": "^1.3.7"
+		"pi-kit-contracts": "workspace:*"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",
-		"@earendil-works/pi-tui": "*"
+		"@earendil-works/pi-tui": "*",
+		"typebox": "*"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.14",

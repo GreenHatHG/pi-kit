@@ -191,7 +191,7 @@ importers:
         specifier: workspace:*
         version: link:../contracts
       typebox:
-        specifier: ^1.3.7
+        specifier: '*'
         version: 1.4.7
     devDependencies:
       '@biomejs/biome':
@@ -244,7 +244,7 @@ importers:
         specifier: workspace:*
         version: link:../contracts
       typebox:
-        specifier: ^1.3.7
+        specifier: '*'
         version: 1.4.7
     devDependencies:
       '@biomejs/biome':
@@ -2873,7 +2873,8 @@ snapshots:
 
   ts-algebra@2.0.0: {}
 
-  tslib@2.9.1: {}
+  tslib@2.9.1:
+    optional: true
 
   typebox@1.3.27: {}
 
