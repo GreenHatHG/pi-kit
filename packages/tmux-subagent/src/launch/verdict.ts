@@ -24,6 +24,12 @@ export function wrapUpAction(rounds: number, maxRounds: number, nudges: number, 
 	return "nudge";
 }
 
+/** Parse the --pi-kit-rounds value; missing/invalid falls back to DEFAULT_MAX_ROUNDS. */
+export function parseRoundsFlag(raw: string | undefined): number {
+	const n = Number(raw?.trim());
+	return Number.isInteger(n) && n >= 0 ? n : DEFAULT_MAX_ROUNDS;
+}
+
 /** Line 1 of result.md, written by the submit_verdict handler from the structured tool argument. */
 export function buildVerdictArtifact(verdict: AdvisorVerdict, judgment: string): string {
 	return `VERDICT: ${verdict}\n\n${judgment}`;

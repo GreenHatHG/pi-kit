@@ -1,8 +1,10 @@
 /**
  * Wrap-up extension for the advisor fork pane, loaded with `pi -e <this file> --no-extensions` so the
- * watchdog is absent and submit_verdict is the ONLY wrap-up channel. The handler validates, writes
- * result.md, exits 0, signals, and closes the pane; a run that ends without a submission gets guidance
- * up to MAX_NUDGES times and then exit 98. There is no ON_STOP chain here — the pane command is
+ * watchdog is absent and submit_verdict is the ONLY wrap-up channel (bash-guard is also loaded, but
+ * only fences bash). The handler validates, writes result.md, exits 0, signals, and closes the pane.
+ * A turn that ends without a submission gets guidance while the round budget (assistant messages,
+ * --pi-kit-rounds from the launcher) and the nudge budget last; then one forced-submit turn; a turn
+ * that still ends without a verdict exits 98. There is no ON_STOP chain here — the pane command is
  * `pi ...; echo $? > exit` and the launcher's pane-died hook covers a crash.
  *
  * It talks to tmux and the exit file only through the pane CLI flags (src/core/pane.ts), so it needs
@@ -12,7 +14,15 @@ import { writeFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { flagValue, PANE_FLAGS, registerPaneFlags } from "../core/pane";
-import { type AdvisorVerdict, buildVerdictArtifact, VERDICT_CHOICES } from "./verdict";
+import {
+	type AdvisorVerdict,
+	buildVerdictArtifact,
+	DEFAULT_MAX_ROUNDS,
+	MAX_NUDGES,
+	parseRoundsFlag,
+	VERDICT_CHOICES,
+	wrapUpAction,
+} from "./verdict";
 
 const VERDICTS = VERDICT_CHOICES;
 
@@ -20,11 +30,10 @@ type Verdict = AdvisorVerdict;
 
 const shQuote = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
-const MAX_NUDGES = 3;
 const TOOL_NAME = "submit_verdict";
 
 const GUIDANCE = [
-	`You MUST finish by calling the ${TOOL_NAME} tool exactly once, with:`,
+	`You MUST finish by calling the ${TOOL_NAME} tool, with:`,
 	`- verdict: one of PROCEED | REDIRECT | STOP`,
 	`- judgment: your full judgment text (400-700 tokens, conclusions first, grounded in the transcript;`,
 	`  end the text with exactly one line "VERDICT: <choice>").`,
@@ -46,6 +55,9 @@ export default function (pi: ExtensionAPI) {
 
 	let submitted = false;
 	let nudges = 0;
+	let forcedSent = false;
+	let rounds = 0;
+	const maxRounds = parseRoundsFlag(flagValue(PANE_FLAGS.rounds));
 
 	const signalDone = () => {
 		pi.exec("sh", ["-c", `TMUX= tmux -L ${shQuote(socketName)} wait-for -S ${shQuote(doneChannel)}`]).catch(() => {});
@@ -80,7 +92,7 @@ export default function (pi: ExtensionAPI) {
 			"REQUIRED final action: submit your judgment and end the consultation.",
 			"verdict: PROCEED (plan is sound, keep going) | REDIRECT (wrong path - say what to do instead, in order) | STOP (halt and escalate to the user, say why).",
 			"judgment: 400-700 tokens, conclusions first, grounded in the transcript (name files/functions/line numbers; mark anything unverified), ending with exactly one line 'VERDICT: <choice>'.",
-			"Call exactly once. You only judge - never start or continue the executor's work.",
+			"Call it once, at the end. You only judge - never start or continue the executor's work. Before calling it you may use read/grep and read-only bash to double-check; edit/write do not exist.",
 		].join(" "),
 		parameters: Type.Object({
 			verdict: Type.Union(
@@ -108,13 +120,27 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	// A round is one assistant message: a turn that batches several tool calls still counts once.
+	pi.on("message_update", (event) => {
+		const ev = (event as { assistantMessageEvent?: { type?: string } }).assistantMessageEvent;
+		if (ev?.type === "start") rounds++;
+	});
+
 	pi.on("agent_end", async () => {
 		if (submitted) return;
-		if (nudges >= MAX_NUDGES) {
+		const action = wrapUpAction(rounds, maxRounds, nudges, forcedSent);
+		if (action === "exit98") {
 			// 98 = wrapped up without a deliverable; the waiter reads it when the pane dies
 			writeFileSync(exitFile, "98");
 			signalDone();
 			killSession();
+			return;
+		}
+		if (action === "force") {
+			forcedSent = true;
+			pi.sendUserMessage(
+				`Your round budget is spent. Run NO more tools. Call ${TOOL_NAME} NOW with the best judgment you can give from what you already have. ${GUIDANCE}`,
+			);
 			return;
 		}
 		nudges++;

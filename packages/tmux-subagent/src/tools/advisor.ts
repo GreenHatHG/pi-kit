@@ -97,9 +97,10 @@ export function setupAdvisor(pi: ExtensionAPI, advisorModel: string, getModel: (
 		description: [
 			"Escalate to a stronger advisor model when you hit a decision difficulty (errors recurring, approach not converging,",
 			"results that don't fit) or when changing approach. The advisor is forked from THIS session's transcript, so it sees",
-			"the full history including all tool inputs/outputs — do not restate the task; it already knows. It answers in one",
-			"round with a judgment ending in VERDICT: PROCEED/REDIRECT/STOP. On REDIRECT/STOP the judgment is queued as the next",
-			"user turn; on PROCEED the judgment comes back as this tool's result.",
+			"the full history including all tool inputs/outputs — do not restate the task; it already knows. It reviews the",
+			"transcript (it may double-check on disk with read/grep and read-only bash, within a round budget) and answers with",
+			"a judgment ending in VERDICT: PROCEED/REDIRECT/STOP. On REDIRECT/STOP the judgment is queued as the next user turn;",
+			"on PROCEED the judgment comes back as this tool's result.",
 		].join(" "),
 		promptSnippet:
 			"fork a stronger advisor over this session's full transcript when stuck or changing approach; it returns one verdict + judgment",

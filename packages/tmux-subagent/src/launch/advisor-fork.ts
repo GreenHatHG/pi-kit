@@ -1,31 +1,37 @@
 /**
  * Advisor launch: the pane runs `pi --fork <main-session.jsonl>` so the advisor model reads the main
- * transcript verbatim and answers ONE round through submit_verdict (launch/verdict-extension.ts), whose
- * handler is the whole completion protocol. The pane gets --no-extensions plus only that extension, so
- * watchdog_decide and every other wrap-up channel cannot race it, and --tools submit_verdict removes the
- * built-in toolbox (read/bash/edit/write): the advisor judges from the transcript text alone. No brief
- * file, and the wait happens inside the tool call.
+ * transcript verbatim and answers through submit_verdict (launch/verdict-extension.ts), whose handler
+ * is the whole completion protocol. The pane gets --no-extensions plus only that extension and
+ * bash-guard, so watchdog_decide and every other wrap-up channel cannot race it. Tools are
+ * `submit_verdict,read,grep,bash`: the advisor may double-check the transcript against disk, but bash
+ * is fenced read-only by bash-guard (`--pi-kit-bash-guard-mode=advisor`) and there is no edit/write.
+ * Rounds are budgeted (--pi-kit-rounds, assistant messages); the wait happens inside the tool call.
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isWatchdogAvailable } from "../completion/profile";
+import { resolveAdvisorMaxRounds } from "../core/config";
 import { PANE_FLAGS } from "../core/pane";
 import { kebab, resolvePaths, type SubagentPaths, shortId } from "../core/paths";
 import { runTmux, SOCKET, shQuote, styleSubagentSession } from "../core/tmux";
-import { type AdvisorVerdict, parseVerdictArtifact } from "./verdict";
+import { type AdvisorVerdict, MAX_NUDGES, parseVerdictArtifact } from "./verdict";
 
-/** One round, directly controlled: a hung judge is killed rather than salvaged. */
+/** One budget, directly controlled: a hung judge is killed rather than salvaged. */
 const ADVISOR_TIMEOUT_MS = 1800_000;
 
-/** Max guidance re-prompts after a run that ended without a submit_verdict call. */
-const MAX_VERDICT_NUDGES = 3;
-
-function buildConsultationPrompt(): string {
+function buildConsultationPrompt(maxRounds: number): string {
+	const budget =
+		maxRounds > 0
+			? `You have a budget of ${maxRounds} rounds (assistant messages); batch your tool calls within a round.`
+			: "Round budget: unlimited (a 30-minute hard cap still applies).";
 	return [
 		"You are the advisor. The transcript above is the executor's session, verbatim, up to its last completed message;",
 		"the executor just called the advisor tool because it hit a decision difficulty (its in-flight turn is not visible here).",
-		"Review the whole transcript and answer in ONE round: 400-700 tokens, conclusions first, grounded in the transcript",
+		"Review the whole transcript and answer with 400-700 tokens: conclusions first, grounded in the transcript",
 		"(name files/functions/line numbers; mark anything unverified).",
+		"You may use read/grep and read-only bash to double-check the transcript against disk; edit/write do not exist.",
+		budget,
 		`REQUIRED final action: call the submit_verdict tool with your verdict (PROCEED | REDIRECT | STOP) and judgment.`,
 		`The judgment is delivered ONLY through that tool call; a text-only reply never reaches the executor.`,
 		"You only judge - never start or continue the executor's work.",
@@ -80,19 +86,25 @@ export async function launchAdvisorFork(
 	mkdirSync(paths.dir, { recursive: true });
 
 	// --no-extensions keeps every installed extension (watchdog included) out, so submit_verdict is the
-	// single wrap-up channel. stderr to a file: a bad --model or a failed extension load exits at once
-	// and would otherwise be invisible. The verdict handler pre-writes 0 (or 98 when the nudge budget is
-	// spent) and that value is what the waiter reads, because the SIGHUP from kill-session wins over the
-	// pane shell's `echo $?`.
+	// single wrap-up channel; bash-guard is loaded explicitly for the read-only fence only. stderr to a
+	// file: a bad --model or a failed extension load exits at once and would otherwise be invisible. The
+	// verdict handler pre-writes 0 (or 98 when the budget is spent) and that value is what the waiter
+	// reads, because the SIGHUP from kill-session wins over the pane shell's `echo $?`.
+	const maxRounds = resolveAdvisorMaxRounds();
 	const piCommand = [
 		"pi",
 		"--no-extensions",
 		"-e",
 		shQuote(verdictExtensionPath),
-		// plain names replace the whole selection: the advisor can only call submit_verdict, judging from
-		// the transcript text alone - no read/bash/edit/write on disk
+		// the read-only fence lives in bash-guard, not in the verdict extension; the mode flag fails closed
+		"-e",
+		shQuote(fileURLToPath(import.meta.resolve("pi-kit-bash-guard/src/index.ts"))),
+		"--pi-kit-bash-guard-mode",
+		"advisor",
+		// plain names replace the whole selection: judge with read/grep plus read-only bash, but no
+		// edit/write - the advisor must never modify anything (the artifact is written by the handler)
 		"--tools",
-		"submit_verdict",
+		"submit_verdict,read,grep,bash",
 		"--fork",
 		shQuote(sessionFile),
 		"--model",
@@ -107,9 +119,11 @@ export async function launchAdvisorFork(
 		// stands in for the write whitelist: the handler writes the artifact, the model never calls write
 		`--${PANE_FLAGS.verdictArtifact}`,
 		shQuote(paths.artifactPath),
+		`--${PANE_FLAGS.rounds}`,
+		String(maxRounds),
 		`--${PANE_FLAGS.debugLog}`,
 		shQuote(`${paths.dir}/signals.log`),
-		shQuote(buildConsultationPrompt()),
+		shQuote(buildConsultationPrompt(maxRounds)),
 		`2> ${shQuote(paths.logPath)}`,
 	].join(" ");
 	const paneCommand = `${piCommand}; echo $? > ${shQuote(paths.exitFile)}`;
@@ -161,7 +175,7 @@ export async function launchAdvisorFork(
 			ok: false,
 			text:
 				exit === "98"
-					? `Advisor finished without submitting a verdict after ${MAX_VERDICT_NUDGES} guidance re-prompts. Last stderr lines:\n${tail || "(none)"}`
+					? `Advisor finished without submitting a verdict after ${MAX_NUDGES} guidance re-prompts. Last stderr lines:\n${tail || "(none)"}`
 					: `Advisor run failed (exit ${exit || "missing"}). Last stderr lines:\n${tail || "(none)"}`,
 		};
 	}

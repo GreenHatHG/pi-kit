@@ -99,11 +99,13 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
 ## advisor（可选功能）
 
-`advisor` 是一个「问更强模型要一次判断」的工具：主模型在实质开工前、卡住时、准备宣告完成前调用它，**不带任何参数**——它把主会话的 transcript 原样 fork 给子面板（`pi --fork <主会话 jsonl>`），advisor 模型读到全部工具输入输出后只答一轮，结论经 `submit_verdict` 工具交回，落盘到 `/tmp/pi-sub-<name>/result.md`（首行 `VERDICT: PROCEED|REDIRECT|STOP`）。REDIRECT / STOP 的判断会作为下一条 user turn 注入（`deliverAs: "steer"`），PROCEED 直接作为本次工具返回值。
+`advisor` 是一个「问更强模型要一次判断」的工具：主模型在实质开工前、卡住时、准备宣告完成前调用它，**不带任何参数**——它把主会话的 transcript 原样 fork 给子面板（`pi --fork <主会话 jsonl>`），advisor 模型读到全部工具输入输出后在轮次预算内作答（可顺带用 read/grep 和只读 bash 到磁盘上复核），结论经 `submit_verdict` 工具交回，落盘到 `/tmp/pi-sub-<name>/result.md`（首行 `VERDICT: PROCEED|REDIRECT|STOP`）。REDIRECT / STOP 的判断会作为下一条 user turn 注入（`deliverAs: "steer"`），PROCEED 直接作为本次工具返回值。
 
-**收尾通道只有一个**：面板用 `--no-extensions -e <src/launch/verdict-extension.ts>` 启动，所以 watchdog、bash-guard 等已安装包都不在里面，`watchdog_decide` 不存在，模型无法选别的收尾路径。3 次引导后仍未提交 verdict → 预写 exit 98；硬超时 30 分钟（`ADVISOR_TIMEOUT_MS`）后 kill-session。
+**轮次预算**：一轮 = 一条 assistant 消息（同一轮里批量调用的多个工具只算一轮），`piKit.tmuxsubagent.advisorMaxRounds` 控制（默认 4，`0` = 不限）。预算或引导次数（3 次，写死）用完后给**一轮强制提交**（不许再跑工具，立刻 `submit_verdict`）；连这轮也没交 → 预写 exit 98。硬超时 30 分钟（`ADVISOR_TIMEOUT_MS`）后 kill-session，与预算无关。
 
-** advisor 只有一个工具**：面板启动命令带 `--tools submit_verdict`，内置工具集（`read`/`bash`/`edit`/`write`/`grep`）整个不注册——advisor 只能基于 transcript 文本做判断，不能碰磁盘（verdict 落盘由扩展 handler 代写）。旧的 brief/vcc 时代（`b897576`）曾注入 `PI_BASH_GUARD_MODE=advisor` 走 bash-guard 只读白名单；`3f97f74` fork 重构后该围栏丢失了一段时间（2026-12-14 记录为 open），2026-12-15 改用更强的 option D 关闭：直接不给工具。历史见 `docs/ai-context/handovers/tmux-subagent/20261214-advisor-readonly-fence-lost.md`。
+**收尾通道只有一个**：面板用 `--no-extensions -e <src/launch/verdict-extension.ts>` 启动（bash-guard 另显式挂载，只提供只读围栏），所以 watchdog 等已安装包都不在里面，`watchdog_decide` 不存在，模型无法选别的收尾路径。
+
+** advisor 的工具**：`--tools submit_verdict,read,grep,bash`——能到磁盘上复核 transcript（verdict 落盘仍由扩展 handler 代写），但 bash 被 bash-guard 只读白名单围死（`--pi-kit-bash-guard-mode=advisor`，拒绝即报错，非静默），且没有 `edit`/`write`——advisor 只判断、不动手。旧的 brief/vcc 时代（`b897576`）曾靠 `PI_BASH_GUARD_MODE=advisor` 走 bash-guard；`3f97f74` fork 重构后围栏丢失（2026-12-14 记录为 open），2026-12-15 曾改用更激进的 option D（零内置工具）关闭，2026-12-18 放开为「只读复核 + 轮次预算」。历史见 `docs/ai-context/handovers/tmux-subagent/20261214-advisor-readonly-fence-lost.md`。
 
 **默认不注册**：未配置时主模型看不到这个工具，promptGuidelines 也不注入（零开销）。开启即配置：
 
@@ -150,7 +152,7 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
 advisor 早期是「自包含 context + 简报」的流程，靠 pi-vcc 把主会话压缩成摘要（`advisor.vccCli`）再让子 agent 取证。
 现在改成 `pi --fork`：子面板直接读主会话 jsonl 的原始 transcript（每条工具输入与输出都在），所以压缩摘要与 recall CLI
-都已删除，`vccCli` 配置项也不再被任何代码读取。The advisor judges only the forked transcript and returns its decision through `submit_verdict`. It has no file or shell tools. The main agent must collect any extra evidence before calling advisor.
+都已删除，`vccCli` 配置项也不再被任何代码读取。The advisor judges the forked transcript and returns its decision through `submit_verdict`; it may double-check on disk with read/grep and read-only bash, but never modifies anything. The main agent should still collect task-specific evidence before calling advisor.
 
 ## web_research（默认开启）
 

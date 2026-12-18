@@ -1,13 +1,13 @@
 ---
 created_at: 2026-12-14
-updated_at: 2026-12-15
+updated_at: 2026-12-18
 topic: advisor-readonly-fence-lost
 status: resolved
 affected_modules: [packages/tmux-subagent/src/launch/advisor-fork.ts, packages/tmux-subagent/README.md, packages/bash-guard/src/read-only.ts]
 tags: [advisor, read-only, bash-guard, PI_BASH_GUARD_MODE, no-extensions, stale-doc, migration-finding]
 ---
 
-# Advisor bash is no longer read-only: the fence died with the fork refactor (RESOLVED: advisor now gets zero built-in tools)
+# Advisor bash fence: died with the fork refactor, zero-tools interlude, fenced read-only returned (2026-12-18)
 
 ## 1. Context & Problem
 
@@ -81,11 +81,24 @@ states the mode, and if bash-guard is missing the variable is simply never read.
 
 `README.md` line ~96 was corrected together with the fix (2026-12-15).
 
+**REVERSED 2026-12-18**: option D proved too strict — the advisor could not double-check the
+transcript against disk at all. Shipped instead: `--tools submit_verdict,read,grep,bash` plus
+bash-guard explicitly loaded into the pane (`-e pi-kit-bash-guard/src/index.ts` and
+`--pi-kit-bash-guard-mode advisor`, the flag form), so bash is read-only again while edit/write
+stay out. A round budget bounds the new freedom: `piKit.tmuxsubagent.advisorMaxRounds`
+(default 4, 0 = unlimited), counted as assistant messages in verdict-extension.ts (one batched
+tool-call round = one round); budget or 3 nudges spent → one forced-submit turn → exit 98.
+30-minute `ADVISOR_TIMEOUT_MS` unchanged.
+
 ## 4. Hard Constraints for Future AI
 
-- NEVER claim the advisor is read-only via bash-guard: under `--no-extensions` no fence extension is loaded in that pane. (Since 2026-12-15 the advisor has no bash at all — `--tools submit_verdict`.)
+- The advisor's bash is read-only ONLY because bash-guard is explicitly loaded into the pane with
+  `--pi-kit-bash-guard-mode=advisor`. Under plain `--no-extensions` no fence exists — never claim
+  read-only without that flag AND the `-e bash-guard` load.
 - NEVER re-add `PI_BASH_GUARD_MODE` injection without also loading bash-guard into the pane, or the
   injection is a silent no-op.
+- NEVER give the advisor `edit`/`write`, and NEVER load any other wrap-up extension (watchdog) into
+  the pane: submit_verdict must stay the single completion channel.
 - NEVER trust any doc as evidence of behavior; the promise audit runs against code lines.
 - `--tools` with plain names replaces the WHOLE selection: name every tool you want to keep, or the pane
   loses it.
