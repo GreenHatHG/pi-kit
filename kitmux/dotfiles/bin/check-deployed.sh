@@ -21,15 +21,17 @@ check "$HOME/.pi/agent/web-search.json"
 check "$HOME/.pi/agent/subagent_advisor.json"
 # Only files deploy.sh actually manages. Iterating $HOME globs (old behavior)
 # false-alarmed on hand-written local files, e.g. prompts not kept in the repo.
-for f in "$root"/dotfiles/instructions/*.md; do
-  dst="$HOME/.pi/agent/instructions/main/$(basename "$f")"; [ -e "$dst" ] && check "$dst"
+# NOTE: root here is the dotfiles dir (script sits in dotfiles/bin), not the repo root.
+# -L || -e so a DANGLING managed symlink is still checked (-e alone skips it).
+for f in "$root"/instructions/*.md; do
+  dst="$HOME/.pi/agent/instructions/main/$(basename "$f")"; { [ -L "$dst" ] || [ -e "$dst" ]; } && check "$dst"
 done
-for f in "$root"/dotfiles/prompts/*.md; do
-  dst="$HOME/.pi/agent/prompts/$(basename "$f")"; [ -e "$dst" ] && check "$dst"
+for f in "$root"/prompts/*.md; do
+  dst="$HOME/.pi/agent/prompts/$(basename "$f")"; { [ -L "$dst" ] || [ -e "$dst" ]; } && check "$dst"
 done
 for f in "$HOME"/.byobu/status "$HOME"/.byobu/statusrc "$HOME"/.byobu/color \
          "$HOME"/.byobu/color.tmux; do
-  [ -e "$f" ] && check "$f"
+  { [ -L "$f" ] || [ -e "$f" ]; } && check "$f"
 done
 [ "$fail" = 0 ] && echo "all links ok"
 exit $fail
