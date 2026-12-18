@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createMockRuntime, type MockRuntime } from "./helpers/mockPi";
 
-const MODE_ENV = "PI_BASH_GUARD_MODE";
-
-async function setup(): Promise<MockRuntime> {
+async function setup(opts: { mode?: string; settings?: Record<string, unknown> } = {}): Promise<MockRuntime> {
 	vi.resetModules();
 	const rt = createMockRuntime();
+	// Like real pi: flags and settings exist before the extension factory runs.
+	if (opts.mode !== undefined) rt.setFlag("pi-kit-bash-guard-mode", opts.mode);
+	if (opts.settings) rt.setSettings(opts.settings);
 	await rt.newPlugin();
 	await rt.emit("session_start", { reason: "startup" });
 	return rt;
@@ -16,27 +17,8 @@ function callBash(rt: MockRuntime, command: string) {
 	return rt.emit("tool_call", { type: "tool_call", toolName: "bash", input: { command } });
 }
 
-let savedHint: string | undefined;
-let savedMode: string | undefined;
-let savedEnabled: string | undefined;
-
 beforeEach(() => {
-	savedHint = process.env.PI_BASH_GUARD_HINT;
-	savedMode = process.env[MODE_ENV];
-	savedEnabled = process.env.PI_BASH_GUARD_ENABLED;
-	delete process.env.PI_BASH_GUARD_HINT;
-	delete process.env[MODE_ENV];
-	delete process.env.PI_BASH_GUARD_ENABLED;
 	vi.resetModules();
-});
-
-afterEach(() => {
-	if (savedHint === undefined) delete process.env.PI_BASH_GUARD_HINT;
-	else process.env.PI_BASH_GUARD_HINT = savedHint;
-	if (savedMode === undefined) delete process.env[MODE_ENV];
-	else process.env[MODE_ENV] = savedMode;
-	if (savedEnabled === undefined) delete process.env.PI_BASH_GUARD_ENABLED;
-	else process.env.PI_BASH_GUARD_ENABLED = savedEnabled;
 });
 
 describe("read-only fence wiring", () => {
@@ -48,16 +30,14 @@ describe("read-only fence wiring", () => {
 	});
 
 	test("advisor mode: a mutating command is blocked with the fence reason", async () => {
-		process.env[MODE_ENV] = "advisor";
-		const rt = await setup();
+		const rt = await setup({ mode: "advisor" });
 		const result = await callBash(rt, "pnpm test");
 		expect(result?.block).toBe(true);
 		expect(result?.reason).toContain("[BASH READ-ONLY FENCE]");
 	});
 
 	test("advisor mode: read-only commands still run", async () => {
-		process.env[MODE_ENV] = "advisor";
-		const rt = await setup();
+		const rt = await setup({ mode: "advisor" });
 		for (const cmd of [
 			"sed -n '1,60p' src/index.ts",
 			"rg -l -m 5 advisor src/",
@@ -74,8 +54,7 @@ describe("read-only fence wiring", () => {
 	});
 
 	test("advisor mode: redirects that write a file are blocked", async () => {
-		process.env[MODE_ENV] = "advisor";
-		const rt = await setup();
+		const rt = await setup({ mode: "advisor" });
 		for (const cmd of ["git log > /tmp/out.txt", "pnpm test 2> /tmp/err"]) {
 			const result = await callBash(rt, cmd);
 			expect(result?.block, cmd).toBe(true);
@@ -84,8 +63,7 @@ describe("read-only fence wiring", () => {
 	});
 
 	test("advisor mode: hushing stderr still runs", async () => {
-		process.env[MODE_ENV] = "advisor";
-		const rt = await setup();
+		const rt = await setup({ mode: "advisor" });
 		for (const cmd of ["ls /nope 2>/dev/null | head -3", "rg -n x src/ 2>&1 | head -3"]) {
 			const result = await callBash(rt, cmd);
 			expect(result?.block, cmd).toBeUndefined();
@@ -93,32 +71,29 @@ describe("read-only fence wiring", () => {
 	});
 
 	test("an unknown mode fails closed: all bash blocked", async () => {
-		process.env[MODE_ENV] = "advisr";
-		const rt = await setup();
+		const rt = await setup({ mode: "advisr" });
 		const result = await callBash(rt, "sed -n '1,5p' f");
 		expect(result?.block).toBe(true);
 		expect(result?.reason).toContain("unknown");
 	});
 
 	test("the fence applies even when the output guard is switched off", async () => {
-		process.env[MODE_ENV] = "advisor";
-		process.env.PI_BASH_GUARD_ENABLED = "0";
-		const rt = await setup();
+		const rt = await setup({ mode: "advisor" });
+		rt.setSettings({ piKit: { bashguard: { enabled: false } } });
+		await rt.emit("session_start", { reason: "startup" });
 		expect((await callBash(rt, "pnpm test"))?.block).toBe(true);
 		expect((await callBash(rt, "head -n 5 f"))?.block).toBeUndefined();
 	});
 
 	test("the status bar shows the read-only fence and counts blocks", async () => {
-		process.env[MODE_ENV] = "advisor";
-		const rt = await setup();
+		const rt = await setup({ mode: "advisor" });
 		expect(rt.statusBars.get("bash-guard")).toBe("🛡 read-only");
 		await callBash(rt, "pnpm test");
 		expect(rt.statusBars.get("bash-guard")).toBe("🛡 read-only ×1");
 	});
 
 	test("the opening notice explains the fence", async () => {
-		process.env[MODE_ENV] = "advisor";
-		const rt = await setup();
+		const rt = await setup({ mode: "advisor" });
 		const started = await rt.startAgent();
 		expect(started?.message?.content).toContain("[READ-ONLY SESSION]");
 		expect(started?.message?.content).toContain("[BASH READ-ONLY FENCE]");

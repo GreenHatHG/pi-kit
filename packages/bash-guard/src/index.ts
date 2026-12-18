@@ -18,11 +18,11 @@ import { assessOutput, describeLimit } from "./analyze";
 import { validateToolArgs } from "./arg-guard";
 import { buildAuditPrompt } from "./audit";
 import { classifyCommand } from "./classify";
-import { CONFIG_CUSTOM_TYPE, loadEnvConfig, parseCommandArgs, readPersistedConfig } from "./config";
+import { CONFIG_CUSTOM_TYPE, parseCommandArgs, readKitConfig, readPersistedConfig } from "./config";
 import { buildDisciplineText, buildFenceText } from "./framing";
 import { buildGuardMessage } from "./guard-message";
 import { cleanupTempDirs, type OutputDetails, resolveFullOutputPath, type TempStorage } from "./output-file";
-import { judgeReadOnlyCommand, MODE_ENV, READ_ONLY_MODE, readOnlyMode } from "./read-only";
+import { flagMode, judgeReadOnlyCommand, MODE_FLAG, READ_ONLY_MODE } from "./read-only";
 import { detectBlockedScan } from "./scan-detect";
 import {
 	EXACT_REPEAT_BLOCK_AT,
@@ -63,7 +63,14 @@ const TIMEOUT_HINT =
 	"`rg -l <pattern> <dir>` with `-g '!**/node_modules/**'` exclusions (a trailing `| grep -v dir` still reads every file), or use `mdfind -name`.";
 
 export default function bashGuardExtension(pi: ExtensionAPI): void {
-	let cfg = loadEnvConfig();
+	pi.registerFlag(MODE_FLAG, {
+		type: "string",
+		description:
+			'Read-only fence mode for this session (e.g. "advisor"). Unknown values fail closed: all bash is blocked.',
+	});
+	/** Fence mode lives in argv, not env: a fenced session must not leak the fence into children it starts. */
+	const fenceMode = (): string | undefined => flagMode(pi.getFlag(MODE_FLAG));
+	let cfg = readKitConfig(pi);
 	let hitCount = 0;
 	let exhaustHits = 0;
 	/** Fence hits: kept apart from output-guard hits, they mean different things. */
@@ -86,7 +93,7 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
 
 	function updateStatus(ctx: ExtensionContext | undefined): void {
 		if (!ctx) return;
-		const mode = readOnlyMode();
+		const mode = fenceMode();
 		try {
 			// In a fenced process the mode matters even when the output guard is off, so show it either way
 			if (!cfg.enabled && mode === undefined) {
@@ -115,7 +122,7 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
 		tempStorage.nextFile = 0;
 		const branch = ctx.sessionManager?.getBranch?.() ?? [];
 		const persisted = readPersistedConfig(branch);
-		cfg = persisted ?? loadEnvConfig();
+		cfg = persisted ?? readKitConfig(pi);
 		for (let i = branch.length - 1; i >= 0; i--) {
 			const entry = branch[i] as { type?: string; customType?: string; data?: unknown };
 			if (entry?.type === "custom" && entry.customType === FRAMING_CUSTOM_TYPE) {
@@ -128,7 +135,7 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
 
 	// ── Opening soft hint: inject once, cache-safe ────────────────────────────────
 	pi.on("before_agent_start", () => {
-		const mode = readOnlyMode();
+		const mode = fenceMode();
 		const wantFence = mode !== undefined; // A fenced process always needs the notice, even if the guard or hint is off
 		const wantDiscipline = cfg.enabled && cfg.hint;
 		if ((!wantDiscipline && !wantFence) || framingDelivered) return;
@@ -177,13 +184,13 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
 
 		// Read-only fence runs first: a denied command should never reach the output guard's logic.
 		// It is env-driven, so it applies even if the output guard itself is switched off.
-		const mode = readOnlyMode();
+		const mode = fenceMode();
 		if (mode !== undefined) {
 			if (mode !== READ_ONLY_MODE) {
 				// Unknown mode value means the injection is broken; fail closed instead of handing out bash
 				return {
 					block: true,
-					reason: `[BASH READ-ONLY FENCE] unknown ${MODE_ENV}="${mode}"; all bash is blocked until it is fixed.`,
+					reason: `[BASH READ-ONLY FENCE] unknown --pi-kit-bash-guard-mode="${mode}"; all bash is blocked until it is fixed.`,
 				};
 			}
 			if (command !== "") {
@@ -361,10 +368,10 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
 				return;
 			}
 			if (result.kind === "status") {
-				const mode = readOnlyMode();
+				const mode = fenceMode();
 				const fenceLine =
 					mode === undefined
-						? "readonly fence: off (PI_BASH_GUARD_MODE not set)"
+						? "readonly fence: off (--pi-kit-bash-guard-mode not set)"
 						: mode === READ_ONLY_MODE
 							? `readonly fence: on (advisor allow list); blocked ${fenceHits}`
 							: `readonly fence: UNKNOWN mode "${mode}" -> all bash blocked (fail-closed)`;

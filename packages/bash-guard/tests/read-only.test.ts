@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { judgeReadOnlyCommand, MODE_ENV, READ_ONLY_MODE, readOnlyMode } from "../src/read-only";
+import { flagMode, judgeReadOnlyCommand, READ_ONLY_MODE } from "../src/read-only";
 
 const ok = (cmd: string) => judgeReadOnlyCommand(cmd).ok;
 const reason = (cmd: string) => {
@@ -7,15 +7,16 @@ const reason = (cmd: string) => {
 	return v.ok ? "" : v.reason;
 };
 
-describe("readOnlyMode", () => {
-	test("unset and empty mean no fence", () => {
-		expect(readOnlyMode({})).toBeUndefined();
-		expect(readOnlyMode({ [MODE_ENV]: "" })).toBeUndefined();
-		expect(readOnlyMode({ [MODE_ENV]: "   " })).toBeUndefined();
+describe("flagMode", () => {
+	test("unset, non-string, and empty mean no fence", () => {
+		expect(flagMode(undefined)).toBeUndefined();
+		expect(flagMode(123)).toBeUndefined();
+		expect(flagMode("")).toBeUndefined();
+		expect(flagMode("   ")).toBeUndefined();
 	});
 	test("a value is a fence, trimmed", () => {
-		expect(readOnlyMode({ [MODE_ENV]: "advisor" })).toBe(READ_ONLY_MODE);
-		expect(readOnlyMode({ [MODE_ENV]: " task " })).toBe("task");
+		expect(flagMode("advisor")).toBe(READ_ONLY_MODE);
+		expect(flagMode(" task ")).toBe("task");
 	});
 });
 

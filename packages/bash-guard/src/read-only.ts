@@ -1,7 +1,7 @@
 /**
  * Read-only command fence: judge a shell command as "fine for a read-only session" or not.
  *
- * Used when PI_BASH_GUARD_MODE=advisor (the advisor sub-agent is there to judge, not to work).
+ * Used when --pi-kit-bash-guard-mode=advisor (the advisor sub-agent is there to judge, not to work).
  * The rule is deny-by-default on purpose. A denylist would need to know every way a command can
  * write or reach the network, and one miss turns the fence into decoration; an allowlist fails
  * loudly instead (an over-strict rule costs one turn, a hole costs the whole point).
@@ -9,8 +9,9 @@
  * Splitting the command reuses the quote-aware shell parsers (`shell-parse.ts`, `substitution.ts`),
  * so `rg "a|b" .` stays one segment and `git log --format='%s'` keeps its quotes.
  *
- * Where the input comes from: PI_BASH_GUARD_MODE (read from env only, never persisted — the mode
- * belongs to the process, not to a resumable session like the byte limits do). Note the fence only
+ * Where the input comes from: the --pi-kit-bash-guard-mode CLI flag (read from argv only, never
+ * persisted — the mode belongs to the process, not to a resumable session like the byte limits do;
+ * and unlike env it does not leak into child processes the fenced session starts). Note the fence only
  * matches literal command names: it does not expand `${VAR}` or aliases, so a poisoned environment
  * is outside what it can see.
  */
@@ -41,8 +42,8 @@ import { firstWritingRedirect, maskDiscardRedirects, scanRaw, writeRedirectAdvic
 import { ASSIGNMENT, basename, splitSegments, tokenizeSegment } from "./shell-parse";
 import { splitCommandSubstitutions } from "./substitution";
 
-/** Env var that switches a process into a fenced mode. Set by the sub-agent launcher for advisor panes. */
-export const MODE_ENV = "PI_BASH_GUARD_MODE";
+/** CLI flag that switches a process into a fenced mode. Set by the pane launcher for advisor panes. */
+export const MODE_FLAG = "pi-kit-bash-guard-mode";
 
 /** Mode value meaning "bash must be read-only". */
 export const READ_ONLY_MODE = "advisor";
@@ -51,10 +52,10 @@ export const READ_ONLY_MODE = "advisor";
  * Read the fence mode for this process. undefined = no fence, a string = fence (an unknown value
  * fails closed: a typo in the injection must not silently hand out a full bash).
  */
-export function readOnlyMode(env: NodeJS.ProcessEnv = process.env): string | undefined {
-	const raw = env[MODE_ENV];
-	if (raw === undefined) return undefined;
-	const mode = raw.trim();
+/** Flag value -> fence mode: trimmed, empty means unset. Unknown values fail closed at the call site. */
+export function flagMode(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const mode = value.trim();
 	return mode === "" ? undefined : mode;
 }
 

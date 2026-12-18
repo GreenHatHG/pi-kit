@@ -1,5 +1,7 @@
+import { kitBool, kitInt, piKitSection } from "pi-kit-config";
+
 /**
- * Limit config: defaults, env-var seeds, and `/bash-guard` argument parsing.
+ * Limit config: defaults, piKit settings seeds, and `/bash-guard` argument parsing.
  *
  * Config is saved into the session with `pi.appendEntry(CONFIG_CUSTOM_TYPE, cfg)` and replayed from
  * the active branch on resume; env vars only seed it when the session has no saved config yet.
@@ -48,59 +50,24 @@ export const DEFAULT_CONFIG: GuardConfig = {
 	streakBlock: true,
 };
 
-function positiveInt(raw: string | undefined, fallback: number): number {
-	if (raw === undefined) return fallback;
-	const n = Number.parseInt(raw, 10);
-	return Number.isFinite(n) && n > 0 ? n : fallback;
-}
-
-/** Same as positiveInt but allows 0 (0 = no limit). */
-function nonNegativeInt(raw: string | undefined, fallback: number): number {
-	if (raw === undefined) return fallback;
-	const n = Number.parseInt(raw, 10);
-	return Number.isFinite(n) && n >= 0 ? n : fallback;
-}
-
-function isFalsey(raw: string | undefined): boolean {
-	if (raw === undefined) return false;
-	const v = raw.trim().toLowerCase();
-	return v === "0" || v === "false" || v === "off" || v === "no";
-}
-
 /**
- * Build the starting config from env vars; bad values quietly fall back to defaults.
- * Reads PI_BASH_GUARD_DISABLED / ENABLED / HINT / SCAN_BLOCK / MAX_BYTES / PAYLOAD_MAX_BYTES /
- * PREVIEW_HEAD / PREVIEW_TAIL / ERROR_TAIL.
+ * Durable config from the shared pi-kit settings section (settings.json `piKit.bashguard`),
+ * read at factory/session_start. Replaces the PI_BASH_GUARD_* env vars; per-field coercion
+ * falls back to defaults, so a broken key can only weaken a knob back to its default.
  */
-export function loadEnvConfig(env: NodeJS.ProcessEnv = process.env): GuardConfig {
+export function readKitConfig(pi: { getSettings(): unknown }): GuardConfig {
+	const section = piKitSection(pi, "bashguard");
 	const cfg: GuardConfig = { ...DEFAULT_CONFIG };
-
-	const disabled = env.PI_BASH_GUARD_DISABLED;
-	if (disabled !== undefined && disabled.trim() !== "" && !isFalsey(disabled)) {
-		cfg.enabled = false;
-	}
-	if (isFalsey(env.PI_BASH_GUARD_ENABLED)) {
-		cfg.enabled = false;
-	}
-	if (isFalsey(env.PI_BASH_GUARD_SCAN_BLOCK)) {
-		cfg.scanBlock = false;
-	}
-	if (isFalsey(env.PI_BASH_GUARD_HINT)) {
-		cfg.hint = false;
-	}
-	if (isFalsey(env.PI_BASH_GUARD_ARG_GUARD)) {
-		cfg.argGuard = false;
-	}
-	if (isFalsey(env.PI_BASH_GUARD_STREAK_BLOCK)) {
-		cfg.streakBlock = false;
-	}
-
-	cfg.maxBytes = nonNegativeInt(env.PI_BASH_GUARD_MAX_BYTES, cfg.maxBytes);
-	cfg.payloadMaxBytes = nonNegativeInt(env.PI_BASH_GUARD_PAYLOAD_MAX_BYTES, cfg.payloadMaxBytes);
-	cfg.previewHead = positiveInt(env.PI_BASH_GUARD_PREVIEW_HEAD, cfg.previewHead);
-	cfg.previewTail = positiveInt(env.PI_BASH_GUARD_PREVIEW_TAIL, cfg.previewTail);
-	cfg.errorPreviewTail = positiveInt(env.PI_BASH_GUARD_ERROR_TAIL, cfg.errorPreviewTail);
-
+	cfg.enabled = kitBool(section, "enabled", cfg.enabled);
+	cfg.scanBlock = kitBool(section, "scanBlock", cfg.scanBlock);
+	cfg.hint = kitBool(section, "hint", cfg.hint);
+	cfg.argGuard = kitBool(section, "argGuard", cfg.argGuard);
+	cfg.streakBlock = kitBool(section, "streakBlock", cfg.streakBlock);
+	cfg.maxBytes = kitInt(section, "maxBytes", cfg.maxBytes);
+	cfg.payloadMaxBytes = kitInt(section, "payloadMaxBytes", cfg.payloadMaxBytes);
+	cfg.previewHead = kitInt(section, "previewHead", cfg.previewHead, 1);
+	cfg.previewTail = kitInt(section, "previewTail", cfg.previewTail, 1);
+	cfg.errorPreviewTail = kitInt(section, "errorPreviewTail", cfg.errorPreviewTail, 1);
 	return cfg;
 }
 

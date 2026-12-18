@@ -4,7 +4,7 @@ A pi extension that catches "big output" from bash/powershell and returns only a
 full-output path on disk + **write-it-right advice based on the command type**; blocks unbounded scans
 rooted at `$HOME`, `/`, or a system dir (`/etc`, etc.) **before they run**; caps search commands
 (`find`/`grep`/`rg`/`du`/`tree`) at a 5-minute timeout; can fence a whole process to **read-only bash**
-(`PI_BASH_GUARD_MODE=advisor`); injects an output-discipline note once
+(`--pi-kit-bash-guard-mode=advisor`); injects an output-discipline note once
 at session start; and — the newest job — treats **every tool call like an API call**, validating
 path/number/string arguments at the `tool_call` boundary so a degenerate argument (a `path` repeated
 ~2000 times, a negative `limit`, a runaway string) is refused before it touches anything.
@@ -88,7 +88,7 @@ Five things (the loop guard, the arg guard, and the fence are hard; the hint and
 
    A violation returns `{ block: true, reason: "[ARG GUARD] …" }`, so the model sees exactly what it
    got wrong and can reissue the call. Toggle with `/bash-guard arg off` or `PI_BASH_GUARD_ARG_GUARD=0`.
-5. **Read-only fence for fenced processes (hard, opt-in)**: when `PI_BASH_GUARD_MODE` is set, every
+5. **Read-only fence for fenced processes (hard, opt-in)**: when `--pi-kit-bash-guard-mode` is set, every
    `bash`/`powershell` call is judged **before it runs** against a read-only allow list, and anything
    that writes, deletes, installs, builds, tests, or reaches the network is blocked with a
    `[BASH READ-ONLY FENCE]` reason that names the way out (the `read` tool, the session-recall CLI).
@@ -261,22 +261,36 @@ Config is saved into the session with `pi.appendEntry` and replayed on resume. N
 persists with the session: if you later remove the file carrying the same rules (e.g. a global
 `APPEND_SYSTEM.md`), restore injection with `/bash-guard hint on`.
 
-Env vars act as **new-session seed values** (a saved session config wins):
+Settings.json `piKit.bashguard` acts as the **new-session seed values** (a saved session config wins):
 
-| Var | Default | Notes |
-|---|---|---|
-| `PI_BASH_GUARD_DISABLED` | — | any non-empty, non-0 value turns it off by default |
-| `PI_BASH_GUARD_ENABLED=0` | — | off by default |
-| `PI_BASH_GUARD_SCAN_BLOCK=0` | — | on by default; set to `0`/`false`/`off`/`no` to turn off the scan pre-block |
-| `PI_BASH_GUARD_HINT=0` | — | opening hint on by default; set to `0`/`false`/`off`/`no` to skip the `[BASH OUTPUT DISCIPLINE]` injection (fence notice unaffected) |
-| `PI_BASH_GUARD_ARG_GUARD=0` | — | argument validation on by default; set to `0`/`false`/`off`/`no` to disable the tool-call arg checks |
-| `PI_BASH_GUARD_STREAK_BLOCK=0` | — | loop breaker on by default; set to `0`/`false`/`off`/`no` to disable the silent same-shape breaker |
-| `PI_BASH_GUARD_MAX_BYTES` | `8192` | process-output byte limit, 0 = no byte limit for this tier (tiers are independent) |
-| `PI_BASH_GUARD_PAYLOAD_MAX_BYTES` | `30720` | valuable-payload byte limit, 0 = no limit for this tier |
-| `PI_BASH_GUARD_PREVIEW_HEAD` | `20` | head preview lines |
-| `PI_BASH_GUARD_PREVIEW_TAIL` | `15` | tail preview lines (on success) |
-| `PI_BASH_GUARD_ERROR_TAIL` | `25` | tail preview lines (on failure) |
-| `PI_BASH_GUARD_MODE` | — | not a seed value: read from the env on **every** tool call. `advisor` = read-only fence; any other non-empty value = block all bash (fail closed). Set by the sub-agent launcher (see `pi-kit-tmux-subagent`), never persisted into the session |
+```json
+{
+  "piKit": {
+    "bashguard": {
+      "enabled": true,
+      "scanBlock": true,
+      "hint": true,
+      "argGuard": true,
+      "streakBlock": true,
+      "maxBytes": 8192,
+      "payloadMaxBytes": 30720,
+      "previewHead": 20,
+      "previewTail": 15,
+      "errorTail": 25
+    }
+  }
+}
+```
+
+Missing or wrong-typed fields fall back per field to the defaults shown above. The old
+`PI_BASH_GUARD_*` env vars are gone (pi-kit config is unified in `piKit`); the pre-migration
+package keeps its own env parsing.
+
+The read-only fence is a **CLI flag**, not a seed value: `--pi-kit-bash-guard-mode=advisor`
+enables the fence (any other non-empty value blocks all bash, fail closed). It is read from argv
+on **every** tool call, never persisted into the session — and unlike the old
+`PI_BASH_GUARD_MODE` env var it does not leak into child processes the fenced session starts.
+The flag must be registered, so main and pane must load the same bash-guard version.
 
 Status bar: shows `🛡 bash-guard` when enabled, `🛡 bash-guard ×N` after interceptions. In a fenced
 process it shows `🛡 read-only` and `🛡 read-only ×N` (fence blocks only).

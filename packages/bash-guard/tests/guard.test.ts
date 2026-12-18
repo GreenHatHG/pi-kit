@@ -7,9 +7,10 @@ function bigOutput(n = 500, prefix = "line"): string {
 	return Array.from({ length: n }, (_, i) => `${prefix} ${i} ${"x".repeat(40)}`).join("\n");
 }
 
-async function setup(): Promise<MockRuntime> {
+async function setup(opts: { mode?: string } = {}): Promise<MockRuntime> {
 	vi.resetModules();
 	const rt = createMockRuntime();
+	if (opts.mode !== undefined) rt.setFlag("pi-kit-bash-guard-mode", opts.mode);
 	await rt.newPlugin();
 	await rt.emit("session_start", { reason: "startup" });
 	return rt;
@@ -59,18 +60,11 @@ describe("Session-start discipline injection", () => {
 	});
 
 	test("fence mode injects the fence notice even with hint off", async () => {
-		const prev = process.env.PI_BASH_GUARD_MODE;
-		process.env.PI_BASH_GUARD_MODE = "advisor";
-		try {
-			const rt = await setup();
-			await rt.runCommand("bash-guard", "hint off");
-			const result = await rt.startAgent();
-			expect(result?.message?.content).toContain("[READ-ONLY SESSION]");
-			expect(result?.message?.content).not.toContain("[BASH OUTPUT DISCIPLINE]");
-		} finally {
-			if (prev === undefined) delete process.env.PI_BASH_GUARD_MODE;
-			else process.env.PI_BASH_GUARD_MODE = prev;
-		}
+		const rt = await setup({ mode: "advisor" });
+		await rt.runCommand("bash-guard", "hint off");
+		const result = await rt.startAgent();
+		expect(result?.message?.content).toContain("[READ-ONLY SESSION]");
+		expect(result?.message?.content).not.toContain("[BASH OUTPUT DISCIPLINE]");
 	});
 });
 

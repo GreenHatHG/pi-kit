@@ -37,7 +37,16 @@ export function createMockRuntime() {
 		},
 	};
 
+	let settings: Record<string, unknown> = {};
+	const flagValues = new Map<string, unknown>();
+
 	const pi: any = {
+		getSettings: () => settings,
+		getFlag: (name: string) => flagValues.get(name),
+		registerFlag: (name: string, _options?: unknown) => {
+			// like real pi: re-registering (reload) preserves the value pi already filled in
+			if (!flagValues.has(name)) flagValues.set(name, undefined);
+		},
 		on: (name: string, handler: Handler) => {
 			if (!handlers.has(name)) handlers.set(name, []);
 			handlers.get(name)!.push(handler);
@@ -101,6 +110,12 @@ export function createMockRuntime() {
 	return {
 		pi,
 		ctx,
+		setSettings: (next: Record<string, unknown>) => {
+			settings = next;
+		},
+		setFlag: (name: string, value: unknown) => {
+			flagValues.set(name, value);
+		},
 		emit,
 		runCommand,
 		startAgent,

@@ -1,37 +1,52 @@
 import { describe, expect, test } from "vitest";
 import { buildAuditPrompt, sessionDirForCwd, sessionsDir } from "../src/audit";
-import { DEFAULT_CONFIG, loadEnvConfig, parseCommandArgs, readPersistedConfig } from "../src/config";
+import { DEFAULT_CONFIG, parseCommandArgs, readKitConfig, readPersistedConfig } from "../src/config";
 
-describe("loadEnvConfig", () => {
+const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+
+describe("readKitConfig", () => {
 	test("Defaults", () => {
-		expect(loadEnvConfig({})).toEqual(DEFAULT_CONFIG);
+		expect(readKitConfig(kitPi(undefined))).toEqual(DEFAULT_CONFIG);
+		expect(readKitConfig(kitPi({}))).toEqual(DEFAULT_CONFIG);
 		expect(DEFAULT_CONFIG.maxBytes).toBe(8192);
 		expect(DEFAULT_CONFIG.payloadMaxBytes).toBe(30 * 1024);
 	});
 
 	test("Valid overrides apply, invalid ones are ignored", () => {
-		const cfg = loadEnvConfig({
-			PI_BASH_GUARD_MAX_BYTES: "16384",
-			PI_BASH_GUARD_PAYLOAD_MAX_BYTES: "40960",
-			PI_BASH_GUARD_PREVIEW_HEAD: "-3",
-			PI_BASH_GUARD_PREVIEW_TAIL: "abc",
-		});
+		const cfg = readKitConfig(
+			kitPi({ bashguard: { maxBytes: 16384, payloadMaxBytes: 40960, previewHead: -3, previewTail: "abc" } }),
+		);
 		expect(cfg.maxBytes).toBe(16384);
 		expect(cfg.payloadMaxBytes).toBe(40960);
 		expect(cfg.previewHead).toBe(DEFAULT_CONFIG.previewHead);
 		expect(cfg.previewTail).toBe(DEFAULT_CONFIG.previewTail);
 	});
 
-	test("PI_BASH_GUARD_DISABLED turns it off", () => {
-		expect(loadEnvConfig({ PI_BASH_GUARD_DISABLED: "1" }).enabled).toBe(false);
-		expect(loadEnvConfig({ PI_BASH_GUARD_ENABLED: "0" }).enabled).toBe(false);
-		expect(loadEnvConfig({ PI_BASH_GUARD_DISABLED: "0" }).enabled).toBe(true);
+	test("enabled: false turns it off", () => {
+		expect(readKitConfig(kitPi({ bashguard: { enabled: false } })).enabled).toBe(false);
+		expect(readKitConfig(kitPi({ bashguard: { enabled: true } })).enabled).toBe(true);
 	});
 
 	test("0 means no byte limit", () => {
-		const cfg = loadEnvConfig({ PI_BASH_GUARD_MAX_BYTES: "0" });
+		const cfg = readKitConfig(kitPi({ bashguard: { maxBytes: 0 } }));
 		expect(cfg.maxBytes).toBe(0);
-		expect(loadEnvConfig({ PI_BASH_GUARD_PAYLOAD_MAX_BYTES: "0" }).payloadMaxBytes).toBe(0);
+		expect(readKitConfig(kitPi({ bashguard: { payloadMaxBytes: 0 } })).payloadMaxBytes).toBe(0);
+	});
+
+	test("hint: false seeds hint off", () => {
+		expect(readKitConfig(kitPi({ bashguard: { hint: false } })).hint).toBe(false);
+		expect(readKitConfig(kitPi({ bashguard: { hint: true } })).hint).toBe(true);
+	});
+
+	test("malformed section falls back to defaults", () => {
+		expect(readKitConfig(kitPi({ bashguard: "x" }))).toEqual(DEFAULT_CONFIG);
+		expect(
+			readKitConfig({
+				getSettings: () => {
+					throw new Error("boom");
+				},
+			}),
+		).toEqual(DEFAULT_CONFIG);
 	});
 });
 
@@ -107,10 +122,10 @@ describe("parseCommandArgs", () => {
 		expect(parseCommandArgs("hint", DEFAULT_CONFIG).kind).toBe("error");
 	});
 
-	test("PI_BASH_GUARD_HINT=0 seeds hint off", () => {
-		expect(loadEnvConfig({ PI_BASH_GUARD_HINT: "0" }).hint).toBe(false);
-		expect(loadEnvConfig({ PI_BASH_GUARD_HINT: "1" }).hint).toBe(true);
-		expect(loadEnvConfig({}).hint).toBe(true);
+	test("piKit.bashguard.hint seeds the hint flag", () => {
+		expect(readKitConfig(kitPi({ bashguard: { hint: false } })).hint).toBe(false);
+		expect(readKitConfig(kitPi({ bashguard: { hint: true } })).hint).toBe(true);
+		expect(readKitConfig(kitPi({})).hint).toBe(true);
 	});
 
 	test("Unknown args error", () => {
