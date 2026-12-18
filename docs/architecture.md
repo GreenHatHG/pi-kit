@@ -6,7 +6,7 @@
 - **Safety / discipline**: bash-guard, run-limit, commit-guard
 - **Orchestration**: goal-mode, tmux-subagent
 - **Observability**: pi-metrics, tool-token-est
-- **Capability / environment**: qmd-index, doubao-translate, kitmux, session-manager, web-access, vcc, command-history, context-inspector, pi-models
+- **Capability / environment**: qmd-index, doubao-translate, kitmux (migrated 2026-12-19, lives in top-level `kitmux/` — tmux config + helpers + dotfiles, not a pi extension package), session-manager, web-access, vcc, command-history, context-inspector, pi-models
 
 No merges. Every package keeps its identity and stays independently installable; the workspace exists for the `contracts` wire-protocol package and shared tooling.
 

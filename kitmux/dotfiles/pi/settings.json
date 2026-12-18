@@ -1,0 +1,63 @@
+{
+  "defaultTools": [
+    "read",
+    "bash",
+    "edit",
+    "write",
+    "grep"
+  ],
+  "lastChangelogVersion": "1.9.0",
+  "theme": "tokyonight-light",
+  "tuiMode": "fullscreen",
+  "fullscreenExitOutput": "resume-hint",
+  "retry": {
+    "enabled": true,
+    "maxRetries": 4,
+    "baseDelayMs": 1000,
+    "maxAgentDelayMs": 30000,
+    "provider": {
+      "timeoutMs": 3600000,
+      "maxRetries": 0,
+      "maxRetryDelayMs": 30000
+    }
+  },
+  "defaultThinkingLevel": "high",
+  "hideThinkingBlock": true,
+  "defaultProvider": "octpus",
+  "defaultModel": "glm-5.3-flash",
+  "packages": [
+    "npm:@oipsanthony/pi-command-history",
+    "npm:@diegopetrucci/pi-context-inspector",
+    "npm:@palmtom/pi-models",
+    "git:github.com/rays1d/pi-custom-header",
+    "../../projects/maplezzk-pi-extensions/packages/pi-metrics",
+    "../../projects/pi-extension-bash-guard",
+    "../../projects/pi-extension-tmux-subagent",
+    "../../projects/pi-extension-tool-token-est",
+    "../../projects/pi-watchdog",
+    "../../projects/pi-extension-goal-mode",
+    "../../projects/pi-qmd-index",
+    "../../projects/pi-extension-run-limit",
+    "../../projects/pi-extension-doubao-translate",
+    "../../projects/pi-commit-guard",
+    "npm:@anishthite/pi-themes"
+  ],
+  "notices": {
+    "cacheMisses": false,
+    "cacheWarming": false,
+    "compactionCosts": false,
+    "reasoningDrops": false
+  },
+  "extensionChangelogVersions": {
+    "{\"source\":\"../../projects/maplezzk-pi-extensions/packages/pi-metrics\",\"scope\":\"user\"}": "0.7.1",
+    "{\"source\":\"../../projects/pi-watchdog\",\"scope\":\"user\"}": "1.1.1",
+    "{\"source\":\"../../Projects/pi-grove\",\"scope\":\"user\"}": "0.1.2"
+  },
+  "piKit": {
+     "tmuxsubagent": {
+       "advisorEnabled": true,
+       "advisorModel": "octpus/kimi-k3:max",
+       "verificationEnabled": true 
+     }
+  }
+}

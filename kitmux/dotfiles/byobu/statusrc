@@ -1,0 +1,19 @@
+#    statusrc - byobu status overrides (pi-kit)
+#
+# kitty light themes (e.g. Mini Blue Light) remap the terminal palette:
+# "black" (color0) is light, "white"/"brightwhite" (color7/15) are dark.
+# Byobu's stock status scripts hardcode w/k boxes assuming the standard
+# palette, so the logo and session name render as dark boxes on the
+# light bar. byobu-status sources this file AFTER its includes and
+# BEFORE the status scripts (same shell), so this color_map wins.
+# Unlisted letters fall through verbatim; only the left-side scripts
+# (logo, session) use these four.
+color_map() {
+	case "$1" in
+		"k") _RET="#002a83" ;;
+		"w") _RET="#d3d6c0" ;;
+		"W") _RET="#d3d6c0" ;;
+		"K") _RET="#73765a" ;;
+		*) _RET="$1" ;;
+	esac
+}
