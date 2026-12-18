@@ -40,7 +40,10 @@ export function createMockRuntime() {
 		},
 	};
 
+	let settings: Record<string, unknown> = {};
+
 	const pi: any = {
+		getSettings: () => settings,
 		on: (name: string, handler: Handler) => {
 			if (!handlers.has(name)) handlers.set(name, []);
 			handlers.get(name)!.push(handler);
@@ -108,6 +111,9 @@ export function createMockRuntime() {
 	return {
 		pi,
 		ctx,
+		setSettings: (next: Record<string, unknown>) => {
+			settings = next;
+		},
 		emit,
 		runCommand,
 		startAgent,

@@ -25,7 +25,7 @@ describe("repeated identical tool-call breaker", () => {
 	it("REGRESSION (2026-12-10 pi-kit research session): 13 identical get_search_content calls abort and steer", async () => {
 		// The real incident: 7 minutes of the same paginated fetch returning the same doc
 		// header, identical args {responseId}, byte-identical results.
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		for (let i = 0; i < 13; i++) {
 			await toolCall({ args: { responseId: "mxhjjij5owyt1h" }, result: "# Extensions doc body" });
 		}
@@ -41,7 +41,7 @@ describe("repeated identical tool-call breaker", () => {
 	});
 
 	it("fires one call earlier on identical error results (calibrated: error loops are pure waste)", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		for (let i = 0; i < 3; i++) {
 			await toolCall({ name: "fetch_content", args: { mode: "raw" }, result: "Error: No URL provided", isError: true });
 		}
@@ -52,7 +52,7 @@ describe("repeated identical tool-call breaker", () => {
 	});
 
 	it("identical args with DIFFERING results never fire (legit bash exploration re-runs)", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		for (let i = 0; i < 20; i++) {
 			await toolCall({ name: "bash", args: { command: "grep -rn pattern src" }, result: `match ${i}` });
 		}
@@ -62,7 +62,7 @@ describe("repeated identical tool-call breaker", () => {
 	});
 
 	it("healthy non-consecutive repeats never fire (re-read after edit is fine)", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		for (let i = 0; i < 6; i++) {
 			await toolCall({ name: "read", args: { path: "src/index.ts" }, result: "file body" });
 			await toolCall({ name: "bash", args: { command: "git diff HEAD" }, result: "diff text" });
@@ -73,7 +73,7 @@ describe("repeated identical tool-call breaker", () => {
 	});
 
 	it("control tools (watchdog decide/stop) never fire even on identical repeats", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		for (let i = 0; i < 8; i++) {
 			await toolCall({ name: "watchdog_decide", args: { decision: "continue" }, result: "ok" });
 		}
@@ -83,7 +83,7 @@ describe("repeated identical tool-call breaker", () => {
 	});
 
 	it("a real user message re-arms the call-loop breaker", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		for (let i = 0; i < 4; i++) {
 			await toolCall({ args: { responseId: "x" }, result: "doc" });
 		}
@@ -102,7 +102,7 @@ describe("repeated identical tool-call breaker", () => {
 	});
 
 	it("maxcall=0 disables the call-loop breaker", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30 maxcall=0" });
+		await setup({ runlimit: { maxrunMinutes: 30, maxcall: 0 } });
 		for (let i = 0; i < 10; i++) {
 			await toolCall({ args: { responseId: "x" }, result: "doc" });
 		}
@@ -113,7 +113,7 @@ describe("repeated identical tool-call breaker", () => {
 
 	it("the fuse and the call-loop breaker latch independently", async () => {
 		// the loop breaker fires once per exchange even while the fuse still has budget
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		for (let i = 0; i < 4; i++) {
 			await toolCall({ args: { responseId: "x" }, result: "doc" });
 		}

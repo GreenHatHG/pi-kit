@@ -5,7 +5,7 @@ import {
 	FOLD_MESSAGE_TYPE,
 	STOP_MESSAGE_TYPE,
 } from "pi-kit-contracts";
-import { CONTROL_TOOLS, loadEnvConfig, loopText, overrunText, type RunLimitConfig, toolLoopText } from "./config";
+import { CONTROL_TOOLS, loopText, overrunText, type RunLimitConfig, readKitConfig, toolLoopText } from "./config";
 import { ThinkingLoopDetector } from "./loopdetect";
 import { canonicalizeArgs, hashResult, ToolLoopDetector } from "./toolloop";
 
@@ -174,13 +174,9 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 
 	pi.on("session_start", (_event, ctx) => {
 		currentCtx = ctx;
-		const loaded = loadEnvConfig();
-		if (loaded.error) {
-			ctx.ui.notify(`run-limit: ${loaded.error}`, "error");
-			cfg = { maxrunMinutes: 0, maxrep: 0, maxcall: 0 };
-		} else {
-			cfg = loaded.config;
-		}
+		// Durable limits come from the shared piKit.runlimit settings section; per-field fallback
+		// means a broken key weakens a limit to its default instead of disabling the guard.
+		cfg = readKitConfig(pi);
 		resetExchange();
 		lastTickAt = Date.now();
 		if (tick) clearInterval(tick);

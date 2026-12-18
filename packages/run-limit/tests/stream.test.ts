@@ -3,7 +3,7 @@ import { delta, rt, settle, setup, streamFor, teardown } from "./helpers/runtime
 
 describe("run-limit stream counting semantics", () => {
 	it("TTFT (wait before the first delta) does not count", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		// 10 minutes of stall before the first delta, then a short burst
 		vi.advanceTimersByTime(10 * 60_000);
 		await rt.emit("message_update", { type: "start", assistantMessageEvent: { type: "start" } });
@@ -15,7 +15,7 @@ describe("run-limit stream counting semantics", () => {
 	});
 
 	it("a stream that goes silent (dead network) voids its pending time: no burn, no fire", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		vi.advanceTimersByTime(1);
 		await rt.emit("message_update", delta());
 		// 20s of real generation, then silence. The fuse only counts confirmed work, and pending
@@ -35,7 +35,7 @@ describe("run-limit stream counting semantics", () => {
 	});
 
 	it("pending stream time never fires the fuse: committed work under the limit stays silent", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		vi.advanceTimersByTime(1);
 		await rt.emit("message_update", delta());
 		// 50s of real generation, then a healthy-looking gap that crosses the limit with pending
@@ -55,7 +55,7 @@ describe("run-limit stream counting semantics", () => {
 	});
 
 	it("REGRESSION: a tool open across the watchdog nudge commits only its pre-freeze span", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		await streamFor(30_000); // 30s real work
 		await rt.emit("tool_execution_start", { toolCallId: "t", toolName: "bash", args: {} });
 		vi.advanceTimersByTime(60_000); // 1min open before the nudge

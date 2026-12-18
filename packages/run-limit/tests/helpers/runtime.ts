@@ -4,11 +4,10 @@ import { createMockRuntime, type MockRuntime } from "./mockPi";
 export let rt: MockRuntime;
 
 /** Fake timers MUST be active before setup(): session_start arms the 1s tick interval. */
-export async function setup(env: Record<string, string> = {}) {
+export async function setup(kit: { runlimit?: Record<string, unknown> } = {}) {
 	vi.useFakeTimers();
 	rt = createMockRuntime();
-	process.env.PI_RUN_LIMIT = env.PI_RUN_LIMIT ?? "";
-	if (env.PI_RUN_LIMIT === "") delete process.env.PI_RUN_LIMIT;
+	if (Object.keys(kit).length > 0) rt.setSettings({ piKit: kit });
 	const m = await import("../../src/index.ts");
 	m.default(rt.pi);
 	await rt.emit("session_start", { reason: "startup" });

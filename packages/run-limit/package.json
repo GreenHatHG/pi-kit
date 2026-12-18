@@ -25,7 +25,8 @@
 		]
 	},
 	"dependencies": {
-		"pi-kit-contracts": "workspace:*"
+		"pi-kit-contracts": "workspace:*",
+		"pi-kit-config": "workspace:*"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*"

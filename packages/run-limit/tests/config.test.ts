@@ -3,89 +3,64 @@ import {
 	DEFAULT_MAXCALL,
 	DEFAULT_MAXREP,
 	DEFAULT_MAXRUN_MINUTES,
-	loadEnvConfig,
 	loopText,
 	overrunText,
-	parseRunLimitConfig,
+	readKitConfig,
 	toolLoopText,
 } from "../src/config";
 
-describe("parseRunLimitConfig", () => {
-	it("empty input gives defaults", () => {
-		const r = parseRunLimitConfig("");
-		expect(r.ok && r.config).toEqual({
+const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+
+describe("readKitConfig", () => {
+	it("missing section gives defaults", () => {
+		expect(readKitConfig(kitPi(undefined))).toEqual({
+			maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
+			maxrep: DEFAULT_MAXREP,
+			maxcall: DEFAULT_MAXCALL,
+		});
+		expect(readKitConfig(kitPi({}))).toEqual({
 			maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
 			maxrep: DEFAULT_MAXREP,
 			maxcall: DEFAULT_MAXCALL,
 		});
 	});
 
-	it("maxrun=30 sets minutes", () => {
-		const r = parseRunLimitConfig("maxrun=30");
-		expect(r.ok && r.config.maxrunMinutes).toBe(30);
+	it("valid fields override defaults; 0 keeps the disable value", () => {
+		const c = readKitConfig(kitPi({ runlimit: { maxrunMinutes: 15, maxrep: 0, maxcall: 2 } }));
+		expect(c.maxrunMinutes).toBe(15);
+		expect(c.maxrep).toBe(0);
+		expect(c.maxcall).toBe(2);
 	});
 
-	it("maxrun=0 is kept as the disable value", () => {
-		const r = parseRunLimitConfig("maxrun=0");
-		expect(r.ok && r.config.maxrunMinutes).toBe(0);
+	it("message passes through when set", () => {
+		const c = readKitConfig(kitPi({ runlimit: { message: "focus on the diff" } }));
+		expect(c.message).toBe("focus on the diff");
 	});
 
-	it("negative or non-numeric maxrun is a strict error, not a guess", () => {
-		expect(parseRunLimitConfig("maxrun=-5").ok).toBe(false);
-		expect(parseRunLimitConfig("maxrun=abc").ok).toBe(false);
+	it("wrong-typed or negative fields fall back per field, never throw", () => {
+		const c = readKitConfig(kitPi({ runlimit: { maxrunMinutes: "30", maxrep: -5, maxcall: 1.9 } }));
+		expect(c.maxrunMinutes).toBe(DEFAULT_MAXRUN_MINUTES);
+		expect(c.maxrep).toBe(DEFAULT_MAXREP);
+		expect(c.maxcall).toBe(1); // valid positive number: floored
 	});
 
-	it("message= glues the rest of the line", () => {
-		const r = parseRunLimitConfig("maxrun=15 message=focus on the diff");
-		expect(r.ok && r.config.maxrunMinutes).toBe(15);
-		expect(r.ok && r.config.message).toBe("focus on the diff");
-	});
-
-	it("unknown keys are rejected", () => {
-		expect(parseRunLimitConfig("timeout=5").ok).toBe(false);
-	});
-
-	it("maxrep parses; 0 is kept as the disable value", () => {
-		const r8 = parseRunLimitConfig("maxrep=8");
-		const r0 = parseRunLimitConfig("maxrep=0");
-		expect(r8.ok && r8.config.maxrep).toBe(8);
-		expect(r0.ok && r0.config.maxrep).toBe(0);
-		expect(parseRunLimitConfig("maxrep=abc").ok).toBe(false);
-	});
-
-	it("maxcall parses; 0 is kept as the disable value", () => {
-		const r6 = parseRunLimitConfig("maxcall=6");
-		const r0 = parseRunLimitConfig("maxcall=0");
-		expect(r6.ok && r6.config.maxcall).toBe(6);
-		expect(r0.ok && r0.config.maxcall).toBe(0);
-		expect(parseRunLimitConfig("maxcall=abc").ok).toBe(false);
-	});
-});
-
-describe("loadEnvConfig", () => {
-	it("unset env gives defaults", () => {
-		expect(loadEnvConfig({}).config).toEqual({
+	it("malformed piKit shapes fall back to defaults", () => {
+		expect(readKitConfig(kitPi({ runlimit: "x" }))).toEqual({
 			maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
 			maxrep: DEFAULT_MAXREP,
 			maxcall: DEFAULT_MAXCALL,
 		});
-	});
-
-	it("0/false disables", () => {
-		expect(loadEnvConfig({ PI_RUN_LIMIT: "0" }).config?.maxrunMinutes).toBe(0);
-		expect(loadEnvConfig({ PI_RUN_LIMIT: "false" }).config?.maxrunMinutes).toBe(0);
-	});
-
-	it("1/true gives defaults", () => {
-		expect(loadEnvConfig({ PI_RUN_LIMIT: "1" }).config?.maxrunMinutes).toBe(DEFAULT_MAXRUN_MINUTES);
-	});
-
-	it("key=value form parses", () => {
-		expect(loadEnvConfig({ PI_RUN_LIMIT: "maxrun=30" }).config?.maxrunMinutes).toBe(30);
-	});
-
-	it("malformed values return an error", () => {
-		expect(loadEnvConfig({ PI_RUN_LIMIT: "bogus" }).error).toBeDefined();
+		expect(
+			readKitConfig({
+				getSettings: () => {
+					throw new Error("boom");
+				},
+			}),
+		).toEqual({
+			maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
+			maxrep: DEFAULT_MAXREP,
+			maxcall: DEFAULT_MAXCALL,
+		});
 	});
 });
 

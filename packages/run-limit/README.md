@@ -74,20 +74,29 @@ work-time fuse cannot help there — a single unbroken stream trips it only afte
 
 ## Config
 
-`PI_RUN_LIMIT` env var, same strict `key=value` style as `PI_WATCHDOG`:
+Settings.json, shared `piKit` section (global `~/.pi/agent/settings.json` or project
+`.pi/settings.json`; the project overrides matching keys):
 
-```
-PI_RUN_LIMIT=0                                # off
-PI_RUN_LIMIT=1                                # defaults (maxrun=30, maxrep=6)
-PI_RUN_LIMIT="maxrun=30"                      # 30 minutes
-PI_RUN_LIMIT="maxrun=15 message=focus on the diff"
-PI_RUN_LIMIT="maxrun=30 maxrep=8"             # raise the loop threshold; maxrep=0 disables it
-PI_RUN_LIMIT="maxrun=30 maxcall=6"            # raise the repeat-call threshold; maxcall=0 disables it
+```json
+{
+  "piKit": {
+    "runlimit": {
+      "maxrunMinutes": 30,
+      "maxrep": 6,
+      "maxcall": 4,
+      "message": "focus on the diff"
+    }
+  }
+}
 ```
 
-Keys: `maxrun` (whole minutes, `0` disables), `maxrep` (stuck-thinking-loop threshold, `0`
-disables), `maxcall` (repeated-identical-call threshold, `0` disables), `message` (extra order
-glued after the fixed trigger line).
+Keys: `maxrunMinutes` (whole minutes, `0` disables), `maxrep` (stuck-thinking-loop threshold,
+`0` disables), `maxcall` (repeated-identical-call threshold, `0` disables), `message` (extra
+order glued after the fixed trigger line). Missing or wrong-typed fields fall back per field —
+a broken key can only weaken a limit back to its default, never disable the guard.
+
+The old `PI_RUN_LIMIT` env var is gone (pi-kit config is unified in `piKit`); the pre-migration
+package keeps its own env parsing.
 
 Daily driver together with the watchdog:
 

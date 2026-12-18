@@ -3,7 +3,7 @@ import { rt, settle, setup, streamFor, teardown, toolFor } from "./helpers/runti
 
 describe("run-limit watchdog-freeze semantics", () => {
 	it("REGRESSION: time inside the watchdog decision window (nudge → continuation) is excluded, not reset", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=70" });
+		await setup({ runlimit: { maxrunMinutes: 70 } });
 		await streamFor(30 * 60_000); // 30min real work
 		// watchdog nudge opens the decision window; its check turn burns 30min of generation
 		await rt.emit("message_start", {
@@ -26,7 +26,7 @@ describe("run-limit watchdog-freeze semantics", () => {
 	});
 
 	it("nudge does not reset accumulated work; stopped also unfreezes", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=65" });
+		await setup({ runlimit: { maxrunMinutes: 65 } });
 		await streamFor(30 * 60_000);
 		await rt.emit("message_start", {
 			message: { role: "custom", customType: "pi-watchdog:nudge", content: "check", display: true },
@@ -45,7 +45,7 @@ describe("run-limit watchdog-freeze semantics", () => {
 	});
 
 	it("tool calls inside the decision window do not count", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=60" });
+		await setup({ runlimit: { maxrunMinutes: 60 } });
 		await streamFor(30 * 60_000);
 		await rt.emit("message_start", {
 			message: { role: "custom", customType: "pi-watchdog:nudge", content: "check", display: true },

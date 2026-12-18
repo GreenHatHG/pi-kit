@@ -1,3 +1,5 @@
+import { kitInt, kitString, piKitSection } from "pi-kit-config";
+
 export const DEFAULT_MAXRUN_MINUTES = 30;
 
 // Corpus: healthy thinking repeats p99 = 3; true loops started at 6.
@@ -16,68 +18,21 @@ export interface RunLimitConfig {
 	message?: string | undefined;
 }
 
-const DEFAULT_CONFIG: RunLimitConfig = {
-	maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
-	maxrep: DEFAULT_MAXREP,
-	maxcall: DEFAULT_MAXCALL,
-};
-
-type ParsedConfig = { ok: true; config: RunLimitConfig } | { ok: false; error: string };
-
-const KNOWN_KEYS = "maxrun/maxrep/maxcall/message";
-
-export function parseRunLimitConfig(raw: string): ParsedConfig {
-	const tokens = raw.trim().split(/\s+/).filter(Boolean);
-	if (tokens.length === 0) return { ok: true, config: { ...DEFAULT_CONFIG } };
-	const config: RunLimitConfig = { ...DEFAULT_CONFIG };
-	for (let i = 0; i < tokens.length; i++) {
-		const token = tokens[i];
-		if (token === undefined) break;
-		const eq = token.indexOf("=");
-		if (eq <= 0) return { ok: false, error: `Unknown arg "${token}" (only key=value, supports ${KNOWN_KEYS})` };
-		const key = token.slice(0, eq);
-		const value = token.slice(eq + 1);
-		if (key === "maxrun") {
-			if (!/^\d+$/.test(value))
-				return {
-					ok: false,
-					error: `maxrun value "${value}" is not a whole number of minutes, e.g. maxrun=30 (0 disables)`,
-				};
-			config.maxrunMinutes = parseInt(value, 10);
-		} else if (key === "maxrep") {
-			if (!/^\d+$/.test(value))
-				return {
-					ok: false,
-					error: `maxrep value "${value}" is not a whole number, e.g. maxrep=6 (0 disables)`,
-				};
-			config.maxrep = parseInt(value, 10);
-		} else if (key === "maxcall") {
-			if (!/^\d+$/.test(value))
-				return {
-					ok: false,
-					error: `maxcall value "${value}" is not a whole number, e.g. maxcall=4 (0 disables)`,
-				};
-			config.maxcall = parseInt(value, 10);
-		} else if (key === "message") {
-			const joined = [value, ...tokens.slice(i + 1)].filter(Boolean).join(" ").trim();
-			config.message = joined || undefined;
-			break;
-		} else {
-			return { ok: false, error: `Unknown arg "${key}" (only ${KNOWN_KEYS})` };
-		}
-	}
-	return { ok: true, config };
-}
-
-export function loadEnvConfig(env: NodeJS.ProcessEnv = process.env): { config?: RunLimitConfig; error?: string } {
-	const raw = env.PI_RUN_LIMIT;
-	if (raw === undefined || raw.trim() === "") return { config: { ...DEFAULT_CONFIG } };
-	const lowered = raw.trim().toLowerCase();
-	if (lowered === "0" || lowered === "false") return { config: { maxrunMinutes: 0, maxrep: 0, maxcall: 0 } };
-	if (lowered === "1" || lowered === "true") return { config: { ...DEFAULT_CONFIG } };
-	const parsed = parseRunLimitConfig(raw);
-	if (!parsed.ok) return { error: parsed.error };
-	return { config: parsed.config };
+/**
+ * Durable config from the shared pi-kit settings section (settings.json `piKit.runlimit`),
+ * read at session_start. Replaces the PI_RUN_LIMIT env string; per-field coercion falls back
+ * to defaults, so a broken key can only weaken a limit back to its default, never disable the guard.
+ */
+export function readKitConfig(pi: { getSettings(): unknown }): RunLimitConfig {
+	const section = piKitSection(pi, "runlimit");
+	const config: RunLimitConfig = {
+		maxrunMinutes: kitInt(section, "maxrunMinutes", DEFAULT_MAXRUN_MINUTES),
+		maxrep: kitInt(section, "maxrep", DEFAULT_MAXREP),
+		maxcall: kitInt(section, "maxcall", DEFAULT_MAXCALL),
+	};
+	const message = kitString(section, "message", "");
+	if (message) config.message = message;
+	return config;
 }
 
 export function toolLoopText(toolName: string, runLen: number, extra?: string): string {

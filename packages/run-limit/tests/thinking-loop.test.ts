@@ -14,7 +14,7 @@ describe("stuck thinking-loop breaker", () => {
 	}
 
 	it("aborts and steers a checkpoint when one sentence repeats maxrep times", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		await rt.emit("message_update", { type: "start", assistantMessageEvent: { type: "start" } });
 		await loopThinking(6);
 		expect(rt.aborts).toHaveLength(1);
@@ -28,7 +28,7 @@ describe("stuck thinking-loop breaker", () => {
 	});
 
 	it("fires at most once per exchange even if the retry loops again", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		await rt.emit("message_update", { type: "start", assistantMessageEvent: { type: "start" } });
 		await loopThinking(6);
 		await settle();
@@ -43,7 +43,7 @@ describe("stuck thinking-loop breaker", () => {
 	});
 
 	it("healthy varied thinking never fires", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		await rt.emit("message_update", { type: "start", assistantMessageEvent: { type: "start" } });
 		for (let i = 0; i < 30; i++) {
 			await rt.emit("message_update", {
@@ -56,8 +56,8 @@ describe("stuck thinking-loop breaker", () => {
 		teardown();
 	});
 
-	it("PI_RUN_LIMIT=0 disables the loop breaker too", async () => {
-		await setup({ PI_RUN_LIMIT: "0" });
+	it("piKit.runlimit zeros disable the loop breaker too", async () => {
+		await setup({ runlimit: { maxrunMinutes: 0, maxrep: 0, maxcall: 0 } });
 		await rt.emit("message_update", { type: "start", assistantMessageEvent: { type: "start" } });
 		await loopThinking(10);
 		expect(rt.aborts).toHaveLength(0);
@@ -66,7 +66,7 @@ describe("stuck thinking-loop breaker", () => {
 	});
 
 	it("key:value enumerations do not count as loops (API-retry false positive)", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		await rt.emit("message_update", { type: "start", assistantMessageEvent: { type: "start" } });
 		for (let i = 0; i < 20; i++) {
 			await rt.emit("message_update", {
@@ -79,7 +79,7 @@ describe("stuck thinking-loop breaker", () => {
 	});
 
 	it("a real user message re-arms the loop breaker", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		await rt.emit("message_update", { type: "start", assistantMessageEvent: { type: "start" } });
 		await loopThinking(6);
 		await settle();
@@ -98,7 +98,7 @@ describe("stuck thinking-loop breaker", () => {
 	it("REGRESSION (2026-12-07 doubao-translate): repeated Chinese design paragraphs abort mid-stream", async () => {
 		// The real incident: 97k chars of thinking, same sentences x33, user killed it manually
 		// at ~40min. The breaker must catch a sentence repeated past the threshold.
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		await rt.emit("message_update", { type: "start", assistantMessageEvent: { type: "start" } });
 		const sentence = "其实插件的隧道套接字就是插件自己的 tssh 隧道创建的那个套接字，所以请求会被捕获。";
 		for (let i = 0; i < 8; i++) {

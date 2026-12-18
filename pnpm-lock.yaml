@@ -77,6 +77,21 @@ importers:
         specifier: ^5.0.1
         version: 5.1.0(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(jiti@2.7.0)(yaml@2.9.0))
 
+  packages/kit-config:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: ^2.5.14
+        version: 2.6.7
+      '@types/node':
+        specifier: ^22.20.3
+        version: 22.20.5
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.0.1
+        version: 5.1.0(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(jiti@2.7.0)(yaml@2.9.0))
+
   packages/metrics:
     dependencies:
       '@earendil-works/pi-ai':
@@ -129,6 +144,9 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: '*'
         version: 1.5.2(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(ws@8.23.0)(zod@4.6.7)
+      pi-kit-config:
+        specifier: workspace:*
+        version: link:../kit-config
       pi-kit-contracts:
         specifier: workspace:*
         version: link:../contracts

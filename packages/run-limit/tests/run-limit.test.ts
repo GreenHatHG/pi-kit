@@ -7,23 +7,25 @@ describe("run-limit extension", () => {
 		expect(rt.statusBars.get("run-limit")).toBeUndefined();
 	});
 
-	it("PI_RUN_LIMIT=0 disables everything", async () => {
-		await setup({ PI_RUN_LIMIT: "0" });
+	it("piKit.runlimit zeros disable everything", async () => {
+		await setup({ runlimit: { maxrunMinutes: 0, maxrep: 0, maxcall: 0 } });
 		await streamFor(60 * 60_000);
 		expect(rt.sentMessages).toHaveLength(0);
 		teardown();
 	});
 
-	it("a malformed PI_RUN_LIMIT errors and disables the fuse", async () => {
-		await setup({ PI_RUN_LIMIT: "bogus" });
-		expect(rt.notifications.some((n) => n.kind === "error" && n.msg.includes("run-limit"))).toBe(true);
-		await streamFor(60 * 60_000);
-		expect(rt.sentMessages).toHaveLength(0);
+	it("REGRESSION (piKit migration): a malformed piKit.runlimit section falls back to defaults and the fuse stays armed", async () => {
+		// The env parser used to error-and-disable on garbage. Per-field piKit fallback must keep
+		// the guard armed at defaults instead: a broken key can only weaken a limit, not disable it.
+		await setup({ runlimit: "bogus" } as never);
+		await streamFor(31 * 60_000);
+		await settle(); // the overrun steer is held until agent_settled
+		expect(rt.sentMessages.length).toBeGreaterThanOrEqual(1); // fired at the default 30m
 		teardown();
 	});
 
 	it("thinking-only stream past the limit aborts and fires; re-arms once after another maxrun of work", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		await streamFor(61 * 60_000);
 		// two fires inside one 61min stream: at 1min and 2min of net work (max 2 per exchange)
 		await settle();
@@ -47,7 +49,7 @@ describe("run-limit extension", () => {
 	});
 
 	it("REGRESSION (2026-12-11 floor-gold): the steer is held until agent_settled, not sent into the aborting run", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		// a fire mid-stream: the steer must NOT be sent while the run is still alive
 		await streamFor(120_000);
 		// the stream ended but the aborted run has not settled yet: nothing delivered
@@ -65,7 +67,7 @@ describe("run-limit extension", () => {
 	});
 
 	it("tool execution time counts toward the limit, including shell waits", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		await toolFor(61 * 60_000);
 		// a hung tool is caught by the tick's open-span check; the second fire at +1min net
 		// work also lands while the tool is still open
@@ -79,7 +81,7 @@ describe("run-limit extension", () => {
 		// web_research returns instantly, but the model then blocks in bash:
 		//   tmux -L pi-sub wait-for research-...-done  (timeout 1800)
 		// That wait lasted 24m29s and fired a false 25min overrun.
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		await rt.emit("tool_execution_start", {
 			toolCallId: "w",
 			toolName: "bash",
@@ -100,7 +102,7 @@ describe("run-limit extension", () => {
 	it("REGRESSION (real pi event order): agent_start -> message_start(user) -> tool_execution_start still fires", async () => {
 		// pi emits agent_start BEFORE the user message_start that triggered it. The old code set
 		// exchangeStartedAt on agent_start and immediately wiped it on message_start -> fuse never armed.
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		await rt.emit("agent_start", {});
 		await rt.emit("message_start", {
 			message: { role: "user", content: [{ type: "text", text: "please debug this" }] },
@@ -113,7 +115,7 @@ describe("run-limit extension", () => {
 	});
 
 	it("a real user message resets the exchange; watchdog-steered runs keep accumulating", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		await streamFor(61 * 60_000);
 		await settle();
 		expect(rt.sentMessages).toHaveLength(2); // fired twice (1min and 2min net work)
@@ -138,7 +140,7 @@ describe("run-limit extension", () => {
 	});
 
 	it("stream time and tool time accumulate across the same exchange", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=1" });
+		await setup({ runlimit: { maxrunMinutes: 1 } });
 		await streamFor(40 * 60_000);
 		await toolFor(40 * 60_000);
 		// 80min combined > 1min limit; fires at 1min and 2min net work
@@ -148,7 +150,7 @@ describe("run-limit extension", () => {
 	});
 
 	it("short healthy work never fires and status shows live progress", async () => {
-		await setup({ PI_RUN_LIMIT: "maxrun=30" });
+		await setup({ runlimit: { maxrunMinutes: 30 } });
 		await streamFor(30_000);
 		await toolFor(10_000);
 		expect(rt.sentMessages).toHaveLength(0);
