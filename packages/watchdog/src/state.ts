@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { WatchdogOnErrorPolicy } from "pi-kit-contracts";
 import { DEFAULT_MAX_NUDGES, DEFAULT_TIMEOUT_SECONDS, type Decision, type StopDecision } from "./constants.ts";
 import type { WatchdogMode } from "./mode.ts";
 
@@ -31,6 +32,7 @@ interface WatchdogState {
 	interrupted: boolean;
 	escSeen: boolean;
 	restored: boolean;
+	onError: WatchdogOnErrorPolicy;
 }
 
 export interface PendingProactiveStop {
@@ -139,6 +141,7 @@ function freshState(): WatchdogState {
 		interrupted: false,
 		escSeen: false,
 		restored: false,
+		onError: "nudge",
 	};
 }
 

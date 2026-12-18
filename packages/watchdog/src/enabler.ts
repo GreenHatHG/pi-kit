@@ -1,11 +1,21 @@
 import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
-import { parseConfig, parseEnvConfig } from "./config.ts";
+import { parseConfig, parseEnvConfig, readKitWatchdogConfig } from "./config.ts";
 import { paneConfig } from "./pane.ts";
 import { startWatchdog } from "./start.ts";
-import { isRunning } from "./state.ts";
+import { getPi, isRunning, state } from "./state.ts";
 import { isRestoredReason } from "./utils.ts";
 
 export function onSessionStart(event: SessionStartEvent, ctx: ExtensionContext) {
+	// The shared piKit section is read on every start (reload included): it is composition policy,
+	// not the auto-start switch, so it must survive a reload that skips the auto-start below.
+	const kit = readKitWatchdogConfig(getPi());
+	state.onError = kit.onError;
+	if (kit.invalidOnError !== undefined) {
+		ctx.ui.notify(
+			`watchdog: piKit.watchdog.onError "${kit.invalidOnError}" is not "nudge" or "stop"; using "nudge"`,
+			"warning",
+		);
+	}
 	// No auto-restart after reload: no real work happened between reloads; /watchdog restarts it.
 	if (event.reason === "reload") {
 		if (parseEnvConfig()?.ok) {

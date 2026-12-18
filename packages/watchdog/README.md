@@ -87,6 +87,23 @@ PI_WATCHDOG_ON_STOP="echo 0 > /tmp/pw-exit && tmux -L pi-sub wait-for -S done" \
 
 参数只有一个语法：`key=value`。命令与环境变量（`PI_WATCHDOG`）共用同一个解析器，没有位置参数歧义、没有额外子命令。
 
+## 共享配置（settings.json 的 `piKit` 段）
+
+pi-kit 各插件共享一个配置段：全局 `~/.pi/agent/settings.json` 或项目 `.pi/settings.json` 里的 `piKit` 键，每个插件只读自己的子段——没安装的插件自然跳过，配置可以提前写好。
+
+watchdog 目前只读一项：`piKit.watchdog.onError`，决定「一轮工作以 provider 报错收场、且边界上没有任何插件预约继续」时怎么办：
+
+- `"nudge"`（默认）：单独使用 watchdog 时的既有行为——重新倒计时并催促，受 `max` 次数约束。适合没装 pi-retry 的环境。
+- `"stop"`：把这次报错当作终点，不催促（状态栏和通知会说明）。适合装了 pi-retry 的环境：报错行到达边界且没人预约继续，意味着重试预算已耗尽或报错不可重试，watchdog 若再催就等于把已花完的重试预算重置一遍。
+
+```json
+{
+  "piKit": { "watchdog": { "onError": "stop" } }
+}
+```
+
+配合 pi-retry 使用时有一条硬性顺序：pi-retry 必须在 `packages` 里排在 watchdog 前面。watchdog 靠边界上通用的 `event.continue` 信号让位——预约在先的恢复重试不会被检查打断；没有预约且 `onError=stop` 时报错就地终止。写错值会告警并回退到 `"nudge"`。
+
 ## 工作原理
 
 AI 停止输出、进入空闲后开始倒计时；倒计时期间 AI 再次运行（或你发消息、正在输入、正在按键操作）则自动暂停/取消；倒计时归零仍空闲，就发起一次**决策检查**：先发一条禁止干活的决策消息（除 `watchdog_decide` 外的工具全被拦截），AI 只能调 `watchdog_decide` 回答——`continue`（还有活）、`done`（干完了）、`wait_user`（在等你拍板）。答 `continue` 时 watchdog 随即发出真正的**继续消息**触发新一轮工作；答 `done` / `wait_user` 时监控停止。如此循环，直到你或 AI 主动停止。

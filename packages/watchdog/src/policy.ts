@@ -31,7 +31,7 @@ import {
 import { runCountdown, teardown, warnEmptyStreak } from "./countdown.ts";
 import type { DecisionCardData } from "./decision-card.ts";
 import { paneOnStop, panePidfile } from "./pane.ts";
-import { decisionOutcome, lastAssistantTextFromBranch } from "./run-scan.ts";
+import { branchEndsWithAssistantError, decisionOutcome, lastAssistantTextFromBranch } from "./run-scan.ts";
 import {
 	createExchangeId,
 	getDecisionWindow,
@@ -252,10 +252,21 @@ export async function onBeforeSettle(
 		};
 	}
 	if (!isRunning() || state.interrupted) return undefined;
-	// A prior boundary handler already booked this continuation (scheduled ordinary work): stacking a
-	// check on that turn would run the check while the booked work waits. Let the booked turn run;
-	// normal duty resumes at the next boundary.
+	// A prior boundary handler already booked this continuation (recovery plugin retry, scheduled
+	// ordinary work): stacking a check on that turn would run the check while the booked work waits.
+	// Let the booked turn run; normal duty resumes at the next boundary.
 	if (event.continue) return undefined;
+	// The run's newest row is a provider error and nobody booked a continuation: either a recovery
+	// owner (pi-retry) exhausted its budget, or none is installed. "stop" leaves the error terminal —
+	// nudging would restart a spent retry budget; "nudge" keeps the standalone bounded rescue. An
+	// open window never reaches this gate: the close above already handled it (as a failed card).
+	if (state.onError === "stop" && branchEndsWithAssistantError(ctx)) {
+		ctx.ui.notify(
+			"watchdog: run ended with a provider error and no recovery was booked — leaving it (piKit.watchdog.onError=stop)",
+			"warning",
+		);
+		return undefined;
+	}
 	const spendNudge = await runCountdown(ctx);
 	if (!spendNudge) return undefined;
 	const exchangeId = getDecisionWindow()?.exchangeId;

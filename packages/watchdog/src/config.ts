@@ -1,5 +1,29 @@
+import type { PiKitConfig, WatchdogOnErrorPolicy } from "pi-kit-contracts";
 import { DEFAULT_TIMEOUT_SECONDS } from "./constants.ts";
 import { paneConfig } from "./pane.ts";
+
+export interface KitWatchdogConfig {
+	onError: WatchdogOnErrorPolicy;
+	/** Present when piKit.watchdog.onError was set to something unusable; the default applied anyway. */
+	invalidOnError?: string | undefined;
+}
+
+/**
+ * The pi-kit shared settings section (settings.json `piKit.watchdog`). Runtime channels
+ * (/watchdog command, env, flag) stay untouched: this only carries cross-plugin composition
+ * policy that has no command token. Missing section or missing value → "nudge".
+ */
+export function readKitWatchdogConfig(pi: { getSettings(): unknown }): KitWatchdogConfig {
+	let raw: unknown;
+	try {
+		raw = (pi.getSettings() as { piKit?: PiKitConfig } | undefined)?.piKit?.watchdog?.onError;
+	} catch {
+		return { onError: "nudge" };
+	}
+	if (raw === undefined) return { onError: "nudge" };
+	if (raw === "nudge" || raw === "stop") return { onError: raw };
+	return { onError: "nudge", invalidOnError: String(raw) };
+}
 
 // timeout=seconds  nudge after N idle seconds
 // max=N            nudge at most N times

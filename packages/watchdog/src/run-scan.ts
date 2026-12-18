@@ -26,6 +26,24 @@ export function decisionOutcome(
 	return "empty";
 }
 
+// The settle boundary carries no run messages, so this reads the branch like
+// lastAssistantTextFromBranch: the newest assistant row IS the run that just ended.
+export function branchEndsWithAssistantError(ctx: { sessionManager: { getBranch(): unknown[] } }): boolean {
+	try {
+		const branch = ctx.sessionManager.getBranch();
+		for (let i = branch.length - 1; i >= 0; i -= 1) {
+			const entry = branch[i] as { type?: unknown; message?: unknown } | undefined;
+			if (entry?.type !== "message") continue;
+			const msg = entry.message as { role?: unknown; stopReason?: unknown } | undefined;
+			if (!isRecord(msg) || msg.role !== "assistant") continue;
+			return msg.stopReason === "error";
+		}
+		return false;
+	} catch {
+		return false;
+	}
+}
+
 // Pi emits agent_end once per internal retry attempt: the newest assistant row decides.
 export function runError(messages: unknown): string | undefined {
 	if (!Array.isArray(messages)) return undefined;

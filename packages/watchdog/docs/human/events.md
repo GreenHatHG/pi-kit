@@ -923,3 +923,121 @@ watchdog 在 agent_before_settle 最多触发 8 次，避免一直循环下去�
 
 这两个都得字符串判断，所以得引用一个第三方，字符串的来源从这个第三方包里面拿，这样改动字符串的话，就不用改代码了。
 
+## pi-retry 与 watchdog
+
+默认开启 pi-retry，可选开启 watchdog，如果开启了 watchdog，两者必定不能冲突。
+
+- pi-retry 负责重试，watchdog 负责任务完成状态检查。
+- pi-retry 重试期间，watchdog 不会启动倒计时，也不会消耗次数。
+
+| 场景说明 | pi-retry | 看门狗（已开启时） |
+| ---- | ---- | ---- |
+| 正常、可用的响应 | 无需恢复 | 检查是否还有未完成工作 |
+| 连接错误或服务商临时错误 | 在配额范围内重试 | 等待 |
+| 显式输出长度终止 | 继续输出响应 | 等待 |
+| 空响应 | 尝试执行恢复操作 | 等待 |
+| 恢复成功 | 交还控制权 | 校验最终响应 |
+| 重试配额耗尽或出现永久性错误 | 停止并上报失败 | 遵从该终止状态 |
+| 用户取消 | 终止恢复流程 | 不再发送后续内容 |
+
+看门狗默认处于关闭状态。当你希望会话持续检测未完成任务时，可以手动开启。开启后，标准流程为：
+```
+Model run → pi-retry finishes recovery → watchdog checks
+                                            │
+                            ┌─────────────────┴──────────────┐
+                        Finished                       Work remains
+                            │                               │
+                        Stop                         Model run
+                                                            │
+                                                    pi-retry again
+ ```
+
+watchdog 的检测本身也是一次模型调用。如果该检测遇到传输错误，优先由 pi-retry 执行恢复。watchdog 会维持当前 decision 窗口，直到恢复流程结束；不能把中间某次失败尝试当作最终结果。
+
+实现：
+当 Pi Coding Agent 请求错误的时候，Pi 会把错误信息作为 assistant message 保存下来，然后触发 agent_end，此时 pi-retry 就会介入重试，但是此时 pi-retry 只是等待了重试前需要等待的时间，并不触发模型调用，agent_end handler 会执行下面的操作：
+- 会对最新一条 assistant message 分类，比如是错误、返回空等。
+- 发出 pi-retry:started 事件。
+- 等待，比如退避式重试（backoff）会在重试前等待，（2秒 → 4秒 → 8秒……）。
+- 设置内部标记，例如“重试已就绪”，然后返回。该阶段不会入队消息，也不会发起请求。
+
+然后到 agent_before_settle handler，pi-retry 见到能重试的标识，并且检测最新一条 assistant message 是不是还是 agent_end handler 判断的那一条，如果都满足，返回：
+
+```
+{
+    entries: [{ type: "context_edit", targetId, replacement: null }], // 去除失败的那一行，仅对下一次模型请求隐藏这条记录
+    continue: true,                                                   // 重新跑一次调用
+}
+```
+
+watchdog 一是见到已经设置了 continue:true 就返回了，二是还会判断最新的 assistant message，如果还是失败的，那么代表 pi-retry 重试过了或者是重试还是不成功，watchdog 此时不会触发，因为 watchdog 的作用仅仅是判断这样的场景：模型返回成功，但是被截断了，因为截断的文本会重新带入到上下文发送给 llm，llm 看到截断了自然说没有完成。
+
+但是这里 watchdog 不会引入跟 pi-retry 一样的判断错误代码，因为 watchdog 只需要白名单判断就行了，什么时候算是正常的消息：
+```ts
+const USABLE = new Set(["stop", "toolUse"]);
+```
+
+---
+
+```json
+{
+    "packages": [
+        "https://github.com/monotykamary/pi-retry",
+        "../../Projects/pi-kit/packages/watchdog"
+    ],
+    "piRetry": {
+        "messageFreeRetries": true
+    }
+}
+```
+
+关于 pi-retry 的messageFreeRetries
+- false：在 agent_end handler 退避等待结束之后，会注入一条隐藏的消息（display: false、triggerTurn: true），流程如下：
+    ```
+    failed response
+        │
+        ▼
+    agent_end ── pi-retry starts a DETACHED loop (fire-and-forget, not awaited)
+        │          the loop: wait for idle → yield → sleep (backoff) → later send hidden message
+        ▼
+    _handlePostAgentRun returns "no continuation"
+        (native retry was suppressed by pi-retry, queue is empty)
+        │
+        ▼
+    agent_before_settle ── nobody books a continuation
+        │                    watchdog sees the failed raw row, yields
+        ▼
+    run SETTLES → agent_settled fires          ← the spell is over
+        │
+        ... backoff still sleeping outside ...
+        │
+        ▼
+    hidden message lands (triggerTurn: true) → a BRAND-NEW run starts
+        │
+        ▼
+    that new run eventually ends and hits agent_before_settle again
+    ```
+    - 这时候又回到上文提到的问题，触发了 agent_settled，但是还不是真的agent_settled，因为下一轮要重试。比如 tmux 的 PI_WATCHDOG_ON_STOP 会出问题。
+- true：就是上文说的逻辑，在 agent_end 完成 backoff 的等待，然后在 agent_before_settle 返回 continue:true，自然没有 agent_settled，流程变成：
+    ```text
+   failed response
+      │
+      ▼
+   agent_end ── pi-retry AWAITS the backoff inside the handler
+      │          (pi blocks here; nothing settles)
+      ▼
+   agent_before_settle ── pi-retry: context_edit + continue: true
+      │
+      ▼
+   same spell continues → new provider request → ...
+      │
+      ... only when a usable response finally arrives does the spell agent settle
+    ```
+
+---
+
+如果没安装 pi-retry，那么就降级回默认的 watchdog 的逻辑，如果前面的 agent_before_settle handler 没发 continue:true，那么 watchdog 就会接着发消息，不用判断什么东西。
+
+方法是通过一个配置项去管理，这个配置项统一放到一个文件里面，就是pi-kit里面的插件共享，虽然pi-kit每个插件都能单独安装，但是配置文件是共享的，如果设置了某个功能，但是没安装插件，自然跳过不会生效，这样也方便管理。
+
+

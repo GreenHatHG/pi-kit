@@ -40,6 +40,8 @@ export function createMockRuntime() {
 	let idle = true;
 	let editorText = "";
 	let pendingMessages = 0;
+	// Effective settings like real pi's getSettings() (global+project merged); tests write via setSettings.
+	let settings: Record<string, unknown> = {};
 	// Raw key broadcasts like real pi; every onTerminalInput listener the watchdog registered sits here.
 	const inputListeners = new Set<(data: string) => any>();
 
@@ -140,6 +142,7 @@ export function createMockRuntime() {
 			pushMessage({ role: "user", content });
 			idle = false;
 		},
+		getSettings: () => settings,
 		getActiveTools: () => Array.from(activeTools),
 		setActiveTools: (names: string[]) => {
 			activeTools.clear();
@@ -355,6 +358,9 @@ export function createMockRuntime() {
 		pi,
 		ctx,
 		setFlag: (name: string, value: string | boolean) => flagValues.set(name, value),
+		setSettings: (next: Record<string, unknown>) => {
+			settings = next;
+		},
 		flagDefs,
 		makeCtx,
 		emit,
