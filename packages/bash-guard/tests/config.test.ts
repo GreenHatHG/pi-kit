@@ -33,6 +33,11 @@ describe("readKitConfig", () => {
 		expect(readKitConfig(kitPi({ bashguard: { payloadMaxBytes: 0 } })).payloadMaxBytes).toBe(0);
 	});
 
+	test("errorTail seeds the failing-command tail (the documented key, not the internal field name)", () => {
+		expect(readKitConfig(kitPi({ bashguard: { errorTail: 5 } })).errorPreviewTail).toBe(5);
+		expect(readKitConfig(kitPi({ bashguard: {} })).errorPreviewTail).toBe(DEFAULT_CONFIG.errorPreviewTail);
+	});
+
 	test("hint: false seeds hint off", () => {
 		expect(readKitConfig(kitPi({ bashguard: { hint: false } })).hint).toBe(false);
 		expect(readKitConfig(kitPi({ bashguard: { hint: true } })).hint).toBe(true);

@@ -183,7 +183,7 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
 		const command = typeof input?.command === "string" ? input.command : "";
 
 		// Read-only fence runs first: a denied command should never reach the output guard's logic.
-		// It is env-driven, so it applies even if the output guard itself is switched off.
+		// It is flag-driven, so it applies even if the output guard itself is switched off.
 		const mode = fenceMode();
 		if (mode !== undefined) {
 			if (mode !== READ_ONLY_MODE) {

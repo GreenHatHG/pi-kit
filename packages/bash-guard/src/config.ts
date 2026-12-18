@@ -67,7 +67,7 @@ export function readKitConfig(pi: { getSettings(): unknown }): GuardConfig {
 	cfg.payloadMaxBytes = kitInt(section, "payloadMaxBytes", cfg.payloadMaxBytes);
 	cfg.previewHead = kitInt(section, "previewHead", cfg.previewHead, 1);
 	cfg.previewTail = kitInt(section, "previewTail", cfg.previewTail, 1);
-	cfg.errorPreviewTail = kitInt(section, "errorPreviewTail", cfg.errorPreviewTail, 1);
+	cfg.errorPreviewTail = kitInt(section, "errorTail", cfg.errorPreviewTail, 1);
 	return cfg;
 }
 

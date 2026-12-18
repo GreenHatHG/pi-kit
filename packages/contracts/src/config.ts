@@ -70,6 +70,10 @@ export interface TmuxSubagentKitConfig {
 	advisorEnabled?: boolean | undefined;
 	/** Model id for advisor sub-agents; the runtime advisor panel still wins. */
 	advisorModel?: string | undefined;
+	/** Main models that turn the advisor off; "*" wildcard, with or without the provider. */
+	advisorDisabledModels?: string[] | undefined;
+	verificationEnabled?: boolean | undefined;
+	verificationMinChangedFiles?: number | undefined;
 	/** Entry file of the web-access extension checkout; its directory is loaded in panes. */
 	webAccessEntry?: string | undefined;
 }

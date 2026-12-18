@@ -186,12 +186,14 @@ export function resolveAdvisor(): AdvisorSettings {
 	const a = readAdvisorFileConfig();
 	const disabledModels =
 		normalizeDisabledModels(a.disabledModels) ?? normalizeDisabledModels(kitRaw("advisorDisabledModels"));
-	// Per-field precedence: panel file > piKit.tmuxsubagent > built-in defaults.
+	// Per-field precedence: panel file > piKit.tmuxsubagent > built-in defaults. An explicit
+	// panel "enabled: false" wins BEFORE any model: the panel's off switch must keep working
+	// even when a model is configured (panel file or piKit default).
 	const kitEnabled = kitRaw("advisorEnabled");
 	const enabled = a.enabled ?? (typeof kitEnabled === "boolean" ? kitEnabled : undefined);
 	const model = a.model?.trim() || kitStringField("advisorModel");
-	if (model) return { enabled: true, model, disabledModels };
 	if (enabled === false) return { enabled: false, disabledModels };
+	if (model) return { enabled: true, model, disabledModels };
 	if (enabled === true) return { enabled: false, disabledModels, missingModel: true };
 	return { enabled: false, disabledModels };
 }
