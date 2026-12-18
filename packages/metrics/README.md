@@ -26,13 +26,16 @@ See the [current migration note](../../docs/ai-context/handovers/pi-extension-me
 
 ## Configuration
 
-Optional `~/.pi/agent/extensions/pi-metrics/config.json`:
+Shared `piKit` section in settings.json:
 
 ```json
-{ "enabled": false }
+{ "piKit": { "metrics": { "enabled": false } } }
 ```
 
-A missing file means enabled. Unknown fields are ignored; a broken file warns on session start and metrics stay enabled.
+The legacy `~/.pi/agent/extensions/pi-metrics/config.json` still works when `piKit.metrics` is
+absent — the session shows a deprecation notice telling you to move the key; a malformed legacy
+file warns and metrics stay enabled. Once the `piKit.metrics` subsection exists, the file is
+ignored.
 
 ## Checks
 

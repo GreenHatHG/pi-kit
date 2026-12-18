@@ -43,5 +43,8 @@
 		"test:watch": "vitest",
 		"typecheck": "tsc --noEmit"
 	},
-	"type": "commonjs"
+	"type": "commonjs",
+	"dependencies": {
+		"pi-kit-config": "workspace:*"
+	}
 }

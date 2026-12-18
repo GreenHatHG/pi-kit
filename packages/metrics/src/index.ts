@@ -8,7 +8,7 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { configPath, DEFAULT_METRICS_CONFIG, loadConfig } from "./config.ts";
+import { configPath, readKitConfig } from "./config.ts";
 import { createStampFormatter } from "./format-utils.ts";
 import { installNoticeRenderer, notifyWithSource } from "./notice.ts";
 import tpsExtension from "./tps.ts";
@@ -16,19 +16,22 @@ import turnElapsed, { createElapsedTracker } from "./turn-elapsed.ts";
 
 export default function piMetrics(pi: ExtensionAPI): void {
 	installNoticeRenderer(pi);
-	let config = DEFAULT_METRICS_CONFIG;
-	let configError: unknown;
-	try {
-		config = loadConfig();
-	} catch (error) {
-		configError = error;
-	}
-	if (configError !== undefined) {
+	const metrics = readKitConfig(pi);
+	const config = metrics.config;
+	if (metrics.legacyError !== undefined) {
 		pi.on("session_start", (_event, ctx: ExtensionContext) => {
 			notifyWithSource({
 				ctx,
 				level: "warning",
-				message: `Failed to read metrics configuration: ${configPath()} (${configError instanceof Error ? configError.message : String(configError)}). Metrics remain enabled.`,
+				message: `Failed to read metrics configuration: ${configPath()} (${metrics.legacyError?.message ?? String(metrics.legacyError)}). Metrics remain enabled.`,
+			});
+		});
+	} else if (metrics.legacyFileUsed) {
+		pi.on("session_start", (_event, ctx: ExtensionContext) => {
+			notifyWithSource({
+				ctx,
+				level: "warning",
+				message: "metrics: extensions/pi-metrics/config.json is legacy — move its keys to settings.json piKit.metrics",
 			});
 		});
 	}

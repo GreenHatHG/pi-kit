@@ -3,11 +3,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildCoachText } from "../src/coach";
-import { DEFAULT_CONFIG, loadConfig } from "../src/config";
+import { DEFAULT_CONFIG, readKitConfig } from "../src/config";
 
-describe("loadConfig", () => {
-	it("returns defaults when the config file is missing", async () => {
-		expect(await loadConfig("/nonexistent-project-for-sure")).toEqual(DEFAULT_CONFIG);
+const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+
+describe("readKitConfig", () => {
+	it("returns defaults when the settings section and the legacy file are absent", async () => {
+		const r = await readKitConfig(kitPi(undefined), "/nonexistent-project-for-sure");
+		expect(r.config).toEqual(DEFAULT_CONFIG);
+		expect(r.legacyFileUsed).toBe(false);
+	});
+
+	it("reads piKit.commitguard and skips the legacy file", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "cg-test-"));
+		try {
+			await mkdir(join(dir, ".pi"), { recursive: true });
+			await writeFile(join(dir, ".pi", "commit-guard.json"), JSON.stringify({ maxFiles: 99 }), "utf8");
+			const r = await readKitConfig(kitPi({ commitguard: { maxFiles: 3 } }), dir);
+			expect(r.config.maxFiles).toBe(3);
+			expect(r.legacyFileUsed).toBe(false);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("falls back per-field in the piKit section", async () => {
+		const r = await readKitConfig(
+			kitPi({ commitguard: { maxFiles: "ten", maxLines: -5, ignorePaths: [1, "*.lock", "ok"] } }),
+			"/nonexistent-project-for-sure",
+		);
+		expect(r.config.maxFiles).toBe(DEFAULT_CONFIG.maxFiles);
+		expect(r.config.maxLines).toBe(DEFAULT_CONFIG.maxLines);
+		// kitStringArray falls back wholesale on a mixed array: defaults, not a filtered guess
+		expect(r.config.ignorePaths).toEqual(DEFAULT_CONFIG.ignorePaths);
 	});
 
 	it("overrides numeric limits and flags from .pi/commit-guard.json", async () => {
@@ -19,11 +47,12 @@ describe("loadConfig", () => {
 				JSON.stringify({ maxFiles: 3, maxLines: 100, enabled: false, coach: false }),
 				"utf8",
 			);
-			const merged = await loadConfig(dir);
-			expect(merged.maxFiles).toBe(3);
-			expect(merged.maxLines).toBe(100);
-			expect(merged.enabled).toBe(false);
-			expect(merged.coach).toBe(false);
+			const r = await readKitConfig(kitPi(undefined), dir);
+			expect(r.config.maxFiles).toBe(3);
+			expect(r.config.maxLines).toBe(100);
+			expect(r.config.enabled).toBe(false);
+			expect(r.config.coach).toBe(false);
+			expect(r.legacyFileUsed).toBe(true);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}
@@ -38,10 +67,11 @@ describe("loadConfig", () => {
 				JSON.stringify({ maxFiles: "ten", maxLines: -5, ignorePaths: [1, "*.lock", "ok"] }),
 				"utf8",
 			);
-			const merged = await loadConfig(dir);
-			expect(merged.maxFiles).toBe(DEFAULT_CONFIG.maxFiles);
-			expect(merged.maxLines).toBe(DEFAULT_CONFIG.maxLines);
-			expect(merged.ignorePaths).toEqual(["*.lock", "ok"]);
+			const r = await readKitConfig(kitPi(undefined), dir);
+			expect(r.config.maxFiles).toBe(DEFAULT_CONFIG.maxFiles);
+			expect(r.config.maxLines).toBe(DEFAULT_CONFIG.maxLines);
+			expect(r.config.ignorePaths).toEqual(["*.lock", "ok"]);
+			expect(r.legacyFileUsed).toBe(true);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}

@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
-import { DEFAULT_METRICS_CONFIG, loadConfig } from "../src/config.ts";
+import { describe, expect, test } from "vitest";
+import { DEFAULT_METRICS_CONFIG, loadConfig, readKitConfig } from "../src/config.ts";
 
 test("metrics default to enabled", () => {
 	expect(DEFAULT_METRICS_CONFIG).toEqual({ enabled: true });
@@ -32,4 +32,35 @@ test("unknown fields are ignored, a non-boolean enabled is rejected", () => {
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
+});
+
+describe("readKitConfig", () => {
+	const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+
+	test("piKit.metrics wins over the legacy file and does not flag it", () => {
+		const directory = mkdtempSync(join(tmpdir(), "pi-metrics-kit-"));
+		try {
+			process.chdir(directory);
+			const legacy = join(directory, "extensions", "pi-metrics", "config.json");
+			mkdirSync(join(directory, "extensions", "pi-metrics"), { recursive: true });
+			writeFileSync(legacy, JSON.stringify({ enabled: false }), "utf8");
+			const r = readKitConfig(kitPi({ metrics: { enabled: true } }));
+			expect(r.config).toEqual({ enabled: true });
+			expect(r.legacyFileUsed).toBe(false);
+		} finally {
+			process.chdir(tmpdir());
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("a malformed piKit section falls back to defaults, never throws", () => {
+		expect(readKitConfig(kitPi({ metrics: "x" })).config).toEqual(DEFAULT_METRICS_CONFIG);
+		expect(
+			readKitConfig({
+				getSettings: () => {
+					throw new Error("boom");
+				},
+			}).config,
+		).toEqual(DEFAULT_METRICS_CONFIG);
+	});
 });

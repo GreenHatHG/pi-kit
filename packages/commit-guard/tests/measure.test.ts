@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CONFIG, type GuardConfig, loadConfig } from "../src/config";
+import { DEFAULT_CONFIG, type GuardConfig, readKitConfig } from "../src/config";
 import type { ExecLike, FileDelta } from "../src/measure";
 import {
 	applyIgnorePaths,
@@ -144,9 +144,10 @@ describe("measureDiff", () => {
 	});
 });
 
-describe("loadConfig", () => {
-	it("returns defaults when the config file is missing", async () => {
-		const merged = await loadConfig("/nonexistent-project");
-		expect(merged).toEqual(DEFAULT_CONFIG);
+describe("readKitConfig (legacy-file path)", () => {
+	it("returns defaults when the config file is missing and no piKit section exists", async () => {
+		const r = await readKitConfig({ getSettings: () => ({}) }, "/nonexistent-project");
+		expect(r.config).toEqual(DEFAULT_CONFIG);
+		expect(r.legacyFileUsed).toBe(false);
 	});
 });

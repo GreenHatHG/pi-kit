@@ -7,7 +7,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { buildCoachText } from "./coach.ts";
-import { type GuardConfig, loadConfig } from "./config.ts";
+import { type GuardConfig, readKitConfig } from "./config.ts";
 import {
 	buildMidrunReminder,
 	type DiffStats,
@@ -86,7 +86,14 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
-		config = await loadConfig(ctx.cwd);
+		const kit = await readKitConfig(pi, ctx.cwd);
+		config = kit.config;
+		if (kit.legacyFileUsed) {
+			ctx.ui.notify(
+				"commit-guard: .pi/commit-guard.json is legacy — move its keys to settings.json piKit.commitguard",
+				"warning",
+			);
+		}
 		reminderLevel = "none";
 		gitAvailable = (await git(["rev-parse", "--is-inside-work-tree"], ctx)) !== null;
 		await refreshWidget(ctx);
