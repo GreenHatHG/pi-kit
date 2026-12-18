@@ -18,7 +18,7 @@ import {
 import {
 	formatModelSpec,
 	parseModelSpec,
-	readAdvisorFileConfig,
+	readAdvisorSwitch,
 	resolveAdvisorModel,
 	THINKING_LEVELS,
 	writeAdvisorConfig,
@@ -61,7 +61,7 @@ function shortModel(spec: string): string {
 
 function paintStatus(ctx: ExtensionContext, session: SessionAdvisor): void {
 	const theme = ctx.ui.theme;
-	const file = readAdvisorFileConfig();
+	const persisted = readAdvisorSwitch();
 	const nextModel = resolveAdvisorModel() ?? session.model;
 	const parts: string[] = [];
 	if (session.disabledByMainModel) {
@@ -70,10 +70,10 @@ function paintStatus(ctx: ExtensionContext, session: SessionAdvisor): void {
 	} else if (session.enabled) {
 		parts.push(theme.fg("accent", "advisor:on"));
 		if (nextModel) parts.push(theme.fg("muted", `· ${shortModel(nextModel)}`));
-		if (file.enabled === false) parts.push(theme.fg("warning", "→off(restart)"));
+		if (persisted === false) parts.push(theme.fg("warning", "→off(restart)"));
 	} else {
 		parts.push(theme.fg("muted", "advisor:off"));
-		if (file.enabled === true) parts.push(theme.fg("accent", "→on(restart)"));
+		if (persisted === true) parts.push(theme.fg("accent", "→on(restart)"));
 	}
 	try {
 		ctx.ui.setStatus("advisor", parts.join(" "));
@@ -203,9 +203,9 @@ function buildModelPicker(
 }
 
 async function openAdvisorPanel(ctx: ExtensionContext, session: SessionAdvisor): Promise<void> {
-	const file = readAdvisorFileConfig();
-	const parsed = parseModelSpec(file.model);
-	let draftEnabled = file.enabled !== false && !!parsed.model;
+	const persisted = readAdvisorSwitch();
+	const parsed = parseModelSpec(resolveAdvisorModel());
+	let draftEnabled = persisted !== false && !!parsed.model;
 	let draftModel = parsed.model;
 	let draftThinking: string | undefined = parsed.thinking;
 	const models = collectModels(ctx);

@@ -72,6 +72,8 @@ export interface TmuxSubagentKitConfig {
 	advisorModel?: string | undefined;
 	/** Main models that turn the advisor off; "*" wildcard, with or without the provider. */
 	advisorDisabledModels?: string[] | undefined;
+	/** Advisor assistant-message rounds before a forced submit_verdict turn; 0 = unlimited (30-min timeout still applies). */
+	advisorMaxRounds?: number | undefined;
 	verificationEnabled?: boolean | undefined;
 	verificationMinChangedFiles?: number | undefined;
 	/** Entry file of the web-access extension checkout; its directory is loaded in panes. */

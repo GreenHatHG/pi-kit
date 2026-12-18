@@ -4,7 +4,6 @@
  */
 import { describe, expect, test } from "vitest";
 import {
-	loadKitConfig,
 	ROUND_LIMIT,
 	resolveAdvisor,
 	resolveVerification,
@@ -140,34 +139,21 @@ test("with no config at all the gate is on and needs 3 files", () => {
 	}
 });
 
-describe("resolveAdvisor precedence (piKit migration regression)", () => {
-	const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
-
-	function withKitAndPanel(kit: unknown, panel: unknown): ReturnType<typeof resolveAdvisor> {
-		const env = useGateEnv(panel);
-		loadKitConfig(kitPi(kit));
-		const r = resolveAdvisor();
-		env.restore();
-		return r;
-	}
-
-	test("panel enabled:false wins over a piKit advisorModel — the off switch keeps working", () => {
-		expect(
-			withKitAndPanel({ tmuxsubagent: { advisorModel: "kit/model" } }, { advisor: { enabled: false } }).enabled,
-		).toBe(false);
-	});
-
-	test("panel enabled:false wins over its own model too (matches pre-piKit behavior)", () => {
-		const r = withKitAndPanel(undefined, { advisor: { enabled: false, model: "panel/model" } });
-		expect(r.enabled).toBe(false);
-		expect(r.model).toBeUndefined();
-	});
-
-	test("piKit.advisorModel turns the advisor on when the panel file has no advisor block", () => {
-		expect(withKitAndPanel({ tmuxsubagent: { advisorModel: "kit/model:high" } }, {})).toEqual({
+test("resolveAdvisor: piKit.advisorModel turns the advisor on; the switch alone does not", () => {
+	const env = useGateEnv({ advisorModel: "kit/model:high" });
+	try {
+		expect(resolveAdvisor()).toEqual({
 			enabled: true,
 			model: "kit/model:high",
 			disabledModels: undefined,
 		});
-	});
+	} finally {
+		env.restore();
+	}
+	const off = useGateEnv({ advisorEnabled: true });
+	try {
+		expect(resolveAdvisor()).toEqual({ enabled: false, disabledModels: undefined, missingModel: true });
+	} finally {
+		off.restore();
+	}
 });

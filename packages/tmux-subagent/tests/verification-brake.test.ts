@@ -19,7 +19,7 @@ let env: GateEnv;
 beforeEach(() => {
 	// Gate switched OFF on purpose: the observed loop ran with the gate disabled, so the brake
 	// must not depend on it.
-	env = useGateEnv({ verification: { enabled: false } });
+	env = useGateEnv({ verificationEnabled: false });
 });
 
 afterEach(() => {

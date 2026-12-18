@@ -209,7 +209,7 @@ describe("verification gate × settle message", () => {
 	});
 
 	test("an explicit enabled:false turns the messages off", async () => {
-		writeGateConfig(env, { verification: { enabled: false } });
+		writeGateConfig(env, { verificationEnabled: false });
 		const rt = mockPi();
 		setupVerificationGate(rt.pi);
 		await rt.change();

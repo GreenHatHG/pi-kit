@@ -1,68 +1,40 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { type KitSection, piKitSection } from "pi-kit-config";
+import { DEFAULT_MAX_ROUNDS } from "../launch/verdict";
 
 /** The ":" suffixes pi --model accepts; a level pi does not know stays part of the model id. */
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
 
-interface AdvisorFileConfig {
-	enabled?: boolean;
-	/** pi --model string: "provider/id" or "provider/id:high". */
-	model?: string;
-	/** Main models that turn advisor off; "*" wildcard, with or without the provider. */
-	disabledModels?: string[];
-	[key: string]: unknown;
-}
-
-interface VerificationFileConfig {
-	enabled?: boolean;
-	minChangedFiles?: number;
-	[key: string]: unknown;
-}
-
-interface Config {
-	advisor?: AdvisorFileConfig;
-	verification?: VerificationFileConfig;
-	[key: string]: unknown;
-}
-
 function agentDir(): string {
 	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
 
-function advisorConfigPath(): string {
-	return join(agentDir(), "subagent_advisor.json");
+// ── Shared piKit config ───────────────────────────────────────────────────────────────────────
+// piKit.tmuxsubagent in settings.json is the single config store. The getter is kept live (not a
+// factory-time snapshot) so a /advisor model change applies next call and /verification applies
+// immediately; only the advisor tool's registration is fixed at pi start.
+let settingsSource: { getSettings(): unknown } | undefined;
+
+/** Factory-time: remember where settings come from; every resolve re-reads through it. */
+export function loadKitConfig(pi: { getSettings(): unknown } | undefined): void {
+	settingsSource = pi;
 }
 
-/** A broken config file reads as empty: a malformed JSON must not stop the extension from loading. */
-function readConfig(): Config {
-	const path = advisorConfigPath();
-	if (!existsSync(path)) return {};
+/** The live piKit.tmuxsubagent section; undefined when settings are unavailable (fall back to defaults). */
+function kitSection(): KitSection | undefined {
+	if (!settingsSource) return undefined;
 	try {
-		return JSON.parse(readFileSync(path, "utf8")) as Config;
+		return piKitSection(settingsSource, "tmuxsubagent");
 	} catch {
-		return {};
+		return undefined;
 	}
 }
 
-export function readAdvisorFileConfig(): AdvisorFileConfig {
-	return readConfig().advisor ?? {};
-}
-
-// ── Shared piKit defaults ─────────────────────────────────────────────────────────────────────
-// settings.json piKit.tmuxsubagent carries the durable defaults; the panel-written
-// subagent_advisor.json remains the runtime store and wins per field where it has a value.
-let kit: KitSection | undefined;
-
-/** Factory-time: snapshot the shared piKit.tmuxsubagent section (read-only; the panel never writes it). */
-export function loadKitConfig(pi: { getSettings(): unknown }): void {
-	kit = piKitSection(pi, "tmuxsubagent");
-}
-
 function kitRaw(key: string): unknown {
-	return kit?.[key];
+	return kitSection()?.[key];
 }
 
 export function kitStringField(key: string): string | undefined {
@@ -70,8 +42,44 @@ export function kitStringField(key: string): string | undefined {
 	return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
 }
 
-function readVerificationFileConfig(): VerificationFileConfig {
-	return readConfig().verification ?? {};
+/** Advisor round budget (assistant messages); 0 = unlimited, still bounded by the 30-min fork timeout. */
+export function resolveAdvisorMaxRounds(): number {
+	const v = kitRaw("advisorMaxRounds");
+	return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : DEFAULT_MAX_ROUNDS;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Patch piKit.tmuxsubagent in the GLOBAL settings.json (the panel's persist path; project settings
+ * still win at read time, so a project-level override silently beats a panel change — accepted).
+ * Read-modify-write: keys outside piKit.tmuxsubagent must survive.
+ */
+function writeKitTmuxSubagent(patch: Record<string, unknown>): void {
+	const path = join(agentDir(), "settings.json");
+	let root: Record<string, unknown> = {};
+	if (existsSync(path)) {
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+			if (isRecord(parsed)) root = parsed;
+		} catch {
+			throw new Error("settings.json is not valid JSON; fix it by hand before the panel can write");
+		}
+	}
+	const kit = isRecord(root.piKit) ? { ...root.piKit } : {};
+	const sub = isRecord(kit.tmuxsubagent) ? { ...kit.tmuxsubagent } : {};
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === null) delete sub[key];
+		else sub[key] = value;
+	}
+	kit.tmuxsubagent = sub;
+	root.piKit = kit;
+	mkdirSync(agentDir(), { recursive: true });
+	const tmp = `${path}.tmp-${process.pid}`;
+	writeFileSync(tmp, `${JSON.stringify(root, null, 2)}\n`);
+	renameSync(tmp, path);
 }
 
 export interface VerificationSettings {
@@ -85,35 +93,18 @@ export const ROUND_LIMIT = 3;
 /** Consecutive FAILs after which the round asks for triage instead of another blind fix. */
 export const FAIL_SOFT_LIMIT = 2;
 
-const positiveInt = (v: unknown, fallback: number): number =>
-	typeof v === "number" && v > 0 ? Math.floor(v) : fallback;
-
 export function resolveVerification(): VerificationSettings {
-	const v = readVerificationFileConfig();
-	// Per-field precedence: panel file > piKit.tmuxsubagent > built-in default.
-	const kitEnabled = kitRaw("verificationEnabled");
-	const kitMin = kitRaw("verificationMinChangedFiles");
-	const enabled = v.enabled ?? (typeof kitEnabled === "boolean" ? kitEnabled : true);
-	const min =
-		v.minChangedFiles !== undefined
-			? positiveInt(v.minChangedFiles, 3)
-			: typeof kitMin === "number" && kitMin > 0
-				? Math.floor(kitMin)
-				: 3;
-	return { enabled, minChangedFiles: min };
+	const enabled = kitRaw("verificationEnabled");
+	const min = kitRaw("verificationMinChangedFiles");
+	return {
+		enabled: typeof enabled === "boolean" ? enabled : true,
+		minChangedFiles: typeof min === "number" && min > 0 ? Math.floor(min) : 3,
+	};
 }
 
-/** Read-modify-write: keys this extension does not own must survive a write. */
+/** Write piKit.tmuxsubagent.verificationEnabled (the /verification toggle, applies immediately). */
 export function writeVerificationConfig(patch: { enabled?: boolean }): void {
-	const path = advisorConfigPath();
-	const cfg = readConfig();
-	const verification: VerificationFileConfig = { ...(cfg.verification ?? {}) };
-	if (patch.enabled !== undefined) verification.enabled = patch.enabled;
-	cfg.verification = verification;
-	mkdirSync(dirname(path), { recursive: true });
-	const tmp = `${path}.tmp-${process.pid}`;
-	writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
-	renameSync(tmp, path);
+	if (patch.enabled !== undefined) writeKitTmuxSubagent({ verificationEnabled: patch.enabled });
 }
 
 export function parseModelSpec(spec: string | undefined): { model: string; thinking?: ThinkingLevelName } {
@@ -165,11 +156,15 @@ function normalizeDisabledModels(value: unknown): string[] | undefined {
 	return models.length > 0 ? models : undefined;
 }
 
-/** Model for the next call: the panel-written file wins over piKit.tmuxsubagent.advisorModel. */
+/** Model for the next call: read live, so a /advisor panel change applies next call. */
 export function resolveAdvisorModel(): string | undefined {
-	const m = readAdvisorFileConfig().model?.trim();
-	if (m) return m;
 	return kitStringField("advisorModel");
+}
+
+/** The persisted advisor on/off switch; undefined = never set (model presence decides). */
+export function readAdvisorSwitch(): boolean | undefined {
+	const v = kitRaw("advisorEnabled");
+	return typeof v === "boolean" ? v : undefined;
 }
 
 interface AdvisorSettings {
@@ -181,36 +176,22 @@ interface AdvisorSettings {
 	missingModel?: boolean;
 }
 
-/** A model string turns advisor on; `enabled: true` alone does not (advisor needs a different model to be worth a round trip). */
+/** A model string turns advisor on; `advisorEnabled: true` alone does not (advisor needs a different model to be worth a round trip). */
 export function resolveAdvisor(): AdvisorSettings {
-	const a = readAdvisorFileConfig();
-	const disabledModels =
-		normalizeDisabledModels(a.disabledModels) ?? normalizeDisabledModels(kitRaw("advisorDisabledModels"));
-	// Per-field precedence: panel file > piKit.tmuxsubagent > built-in defaults. An explicit
-	// panel "enabled: false" wins BEFORE any model: the panel's off switch must keep working
-	// even when a model is configured (panel file or piKit default).
+	const disabledModels = normalizeDisabledModels(kitRaw("advisorDisabledModels"));
 	const kitEnabled = kitRaw("advisorEnabled");
-	const enabled = a.enabled ?? (typeof kitEnabled === "boolean" ? kitEnabled : undefined);
-	const model = a.model?.trim() || kitStringField("advisorModel");
+	const enabled = typeof kitEnabled === "boolean" ? kitEnabled : undefined;
+	const model = kitStringField("advisorModel");
 	if (enabled === false) return { enabled: false, disabledModels };
 	if (model) return { enabled: true, model, disabledModels };
 	if (enabled === true) return { enabled: false, disabledModels, missingModel: true };
 	return { enabled: false, disabledModels };
 }
 
-/** Read-modify-write: keys this extension does not own (vccCli, ...) must survive a write. `model` empty deletes it. */
+/** Write piKit.tmuxsubagent (the /advisor panel's persist path). `model: null` deletes the key. */
 export function writeAdvisorConfig(patch: { enabled?: boolean; model?: string | null }): void {
-	const path = advisorConfigPath();
-	const cfg = readConfig();
-	const advisor: AdvisorFileConfig = { ...(cfg.advisor ?? {}) };
-	if (patch.enabled !== undefined) advisor.enabled = patch.enabled;
-	if (patch.model !== undefined) {
-		if (patch.model) advisor.model = patch.model;
-		else delete advisor.model;
-	}
-	cfg.advisor = advisor;
-	mkdirSync(dirname(path), { recursive: true });
-	const tmp = `${path}.tmp-${process.pid}`;
-	writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
-	renameSync(tmp, path);
+	const out: Record<string, unknown> = {};
+	if (patch.enabled !== undefined) out.advisorEnabled = patch.enabled;
+	if (patch.model !== undefined) out.advisorModel = patch.model;
+	if (Object.keys(out).length > 0) writeKitTmuxSubagent(out);
 }

@@ -4,6 +4,26 @@ export type AdvisorVerdict = "PROCEED" | "REDIRECT" | "STOP";
 
 export const VERDICT_CHOICES = ["PROCEED", "REDIRECT", "STOP"] as const;
 
+/** Advisor round budget when piKit.tmuxsubagent.advisorMaxRounds is unset; 0 = unlimited. */
+export const DEFAULT_MAX_ROUNDS = 4;
+
+/** Guidance re-prompts after a turn that ended without a submit_verdict call (the unlimited-rounds backstop). */
+export const MAX_NUDGES = 3;
+
+/** What the wrap-up extension does when a turn ends without a submitted verdict. */
+export type WrapUpAction = "nudge" | "force" | "exit98";
+
+/**
+ * One budget, two exhaust paths. `rounds` counts assistant messages (a batched tool-call round is
+ * ONE round). When the round budget (maxRounds > 0) or the nudge budget runs out, the advisor gets
+ * exactly one forced-submit turn; a turn that still ends without a verdict exits 98.
+ */
+export function wrapUpAction(rounds: number, maxRounds: number, nudges: number, forcedSent: boolean): WrapUpAction {
+	if (forcedSent) return "exit98";
+	if ((maxRounds > 0 && rounds >= maxRounds) || nudges >= MAX_NUDGES) return "force";
+	return "nudge";
+}
+
 /** Line 1 of result.md, written by the submit_verdict handler from the structured tool argument. */
 export function buildVerdictArtifact(verdict: AdvisorVerdict, judgment: string): string {
 	return `VERDICT: ${verdict}\n\n${judgment}`;

@@ -107,22 +107,23 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
 **默认不注册**：未配置时主模型看不到这个工具，promptGuidelines 也不注入（零开销）。开启即配置：
 
-- settings.json `piKit.tmuxsubagent.advisorModel: "provider/id:thinking"` → 开，且用该模型（默认值；面板文件 `model` 仍逐字段优先）
-- `~/.pi/agent/subagent_advisor.json`（可用 `PI_CODING_AGENT_DIR` 重定向目录）：
+- settings.json `piKit.tmuxsubagent`（全局 `~/.pi/agent/settings.json`，可用 `PI_CODING_AGENT_DIR` 重定向目录）：
 
   ```json
   {
-    "advisor": {
-      "model": "anthropic/claude-opus-4-6:high",
-      "enabled": true,
-      "disabledModels": ["openai/gpt-4o", "google/gemini-2.5-flash-*", "kimi-k2"]
+    "piKit": {
+      "tmuxsubagent": {
+        "advisorModel": "anthropic/claude-opus-4-6:high",
+        "advisorEnabled": true,
+        "advisorDisabledModels": ["openai/gpt-4o", "google/gemini-2.5-flash-*", "kimi-k2"]
+      }
     }
   }
   ```
 
-  配了 `model` 即视为启用；`enabled: true` 而不配 `model` 则**不开**（advisor 的意义在更强的模型，沿用默认模型没有意义），pi 会在会话里提示补配置；`enabled: false` 显式关闭。
+  配了 `advisorModel` 即视为启用；`advisorEnabled: true` 而不配 `advisorModel` 则**不开**（advisor 的意义在更强的模型，沿用默认模型没有意义），pi 会在会话里提示补配置；`advisorEnabled: false` 显式关闭。
 
-优先级：面板配置文件逐字段优先于 settings.json `piKit.tmuxsubagent`（`advisorEnabled`/`advisorModel`/`advisorDisabledModels`/`verificationEnabled`/`verificationMinChangedFiles`）。只配 `enabled: true` 而没有模型不会开启。模型/thinking 由配置决定，调用方不能通过参数传 `--model`。
+配置只有这一处（piKit），旧 `subagent_advisor.json` 已删除、不再读写。模型/thinking 由配置决定，调用方不能通过参数传 `--model`。
 
 按主模型禁用可在 `advisor.disabledModels` 配置：
 
@@ -141,9 +142,9 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
 - **模型 / 思考档位：下次调用 advisor 生效**。advisor 每次调用都新起子进程并现读配置，所以面板改完不必重启；模型列表可在会话限定模型（`--models`/`enabledModels`）非空时取限定集，否则取全部已配 auth 的可用模型；输入即模糊搜索，非空且不等于任何候选时列表顶部给一条「使用自定义」以覆盖本地 catalogue 里没有的模型。思考档位行只列出该模型支持的档位（`reasoning: false` 只给 `off`；`thinkingLevelMap[level] === null` 视为不支持被剔除；`xhigh`/`max` 必须显式映射），模型不在本地 catalogue 时退化为列出全部；切换模型后若原思考档位不被新模型支持，会自动重置为模型默认。
 - **开关：下次启动 pi 生效**。工具是否注册在扩展加载时决定，本会话内无法即时增删。页脚状态会显示未生效的改动（如 `advisor:on →off(重启)`）。
-- 改动**即时写回** `~/.pi/agent/subagent_advisor.json`（读-改-写，保留未知字段；旧的 `vccCli` 键只是被原样留着，已无代码读取）。
+- 改动**即时写回**全局 `settings.json` 的 `piKit.tmuxsubagent` 段（读-改-写，段外键原样保留；项目级 settings.json 若设了同名字段，读取时仍会盖过面板写入的全局值）。
 - 页脚常驻显示当前状态：开关取本会话已生效值，模型取下次调用将使用的值（如 `advisor:on · kimi-k3:max`）。
-- 旧环境变量 `PI_ADVISOR_MODEL` 已删除：`piKit.tmuxsubagent.advisorModel` 是持久默认值，面板文件的 `model` 仍优先。
+- 旧环境变量 `PI_ADVISOR_MODEL` 与旧配置文件 `subagent_advisor.json` 均已删除：`piKit.tmuxsubagent` 是唯一配置源。
 
 ### 为什么不再需要 vcc 取证
 
@@ -184,7 +185,7 @@ advisor 早期是「自包含 context + 简报」的流程，靠 pi-vcc 把主�
 开关与命令：
 
 - `/verification` 面板式开关，**立即生效**（门在决策时现读配置，不像 advisor 的开关要重启），页脚常驻显示当前状态。
-- **默认开启**：不需要任何配置，`~/.pi/agent/subagent_advisor.json` 里没有 `verification` 段也照样拦截。只有显式写 `"enabled": false`（或用 `/verification` 关掉）才停用。
+- **默认开启**：不需要任何配置，`piKit.tmuxsubagent` 里没有 `verificationEnabled` 也照样拦截。只有显式写 `"verificationEnabled": false`（或用 `/verification` 关掉）才停用。
 
 ### 刹车：别让「改一版 → 验一轮 → 又 FAIL」无限转
 

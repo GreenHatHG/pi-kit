@@ -27,6 +27,7 @@ export const PANE_FLAGS = {
 	chunkChars: "pi-kit-chunk-chars",
 	socket: "pi-kit-socket",
 	verdictArtifact: "pi-kit-verdict",
+	rounds: "pi-kit-rounds",
 } as const;
 
 /** `pi-kit-socket` and `pi-kit-verdict` belong to the advisor pane (launch/verdict-extension.ts). */
@@ -40,6 +41,7 @@ const DESCRIPTIONS: Array<[string, "boolean" | "string", string]> = [
 	[PANE_FLAGS.chunkChars, "string", "Maximum characters per write payload in this pane."],
 	[PANE_FLAGS.socket, "string", "tmux socket name this pane signals on."],
 	[PANE_FLAGS.verdictArtifact, "string", "Advisor verdict artifact path."],
+	[PANE_FLAGS.rounds, "string", "Advisor round budget (assistant messages); 0 = unlimited."],
 ];
 
 export function registerPaneFlags(pi: ExtensionAPI): void {
