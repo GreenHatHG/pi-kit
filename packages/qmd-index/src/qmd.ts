@@ -1,15 +1,23 @@
 import { spawn } from "node:child_process";
+import { piKitSection } from "pi-kit-config";
 
 export const UPDATE_TIMEOUT_MS = 300_000;
 export const EMBED_TIMEOUT_MS = 180_000;
 
-// How to invoke qmd. Override with QMD_INDEX_COMMAND (whitespace-split argv),
-// e.g. "enclave unboxexec -- qmd" inside SRT sandboxes. Auto-detects otherwise.
-export function qmdCommand(): string[] {
-	if (process.env.QMD_INDEX_COMMAND) {
-		return process.env.QMD_INDEX_COMMAND.trim().split(/\s+/);
-	}
+// How to invoke qmd. Durable override: settings.json piKit.qmdindex.command (argv array), set by
+// the extension factory; the ENCLAVE_SANDBOX auto-detect stays (external env, not ours).
+export function qmdCommand(kitCommand?: string[]): string[] {
+	if (kitCommand !== undefined && kitCommand.length > 0) return kitCommand;
 	return process.env.ENCLAVE_SANDBOX === "1" ? ["enclave", "unboxexec", "--", "qmd"] : ["qmd"];
+}
+
+/** piKit.qmdindex.command -> argv override; undefined when absent or malformed. */
+export function kitCommand(pi: { getSettings(): unknown }): string[] | undefined {
+	const section = piKitSection(pi, "qmdindex");
+	const command = section?.command;
+	return Array.isArray(command) && command.length > 0 && command.every((c) => typeof c === "string")
+		? (command as string[])
+		: undefined;
 }
 
 export function runQmd(

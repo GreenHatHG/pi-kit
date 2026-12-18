@@ -22,9 +22,12 @@ interface FakePi {
 	ui: UiCalls;
 }
 
+let kitQmdCommand: string[] | undefined;
+
 function createFakePi(): FakePi {
 	const fake: FakePi = { handlers: new Map(), entries: [], ui: { status: [], notify: [] } };
 	const pi = {
+		getSettings: () => (kitQmdCommand ? { piKit: { qmdindex: { command: kitQmdCommand } } } : {}),
 		on(event: string, handler: (event: unknown, ctx: unknown) => unknown) {
 			fake.handlers.set(event, handler);
 		},
@@ -53,13 +56,14 @@ async function settle(fake: FakePi): Promise<void> {
 beforeEach(() => {
 	releaseLock(lockPath);
 	rmSync(logPath, { force: true });
-	process.env.QMD_INDEX_COMMAND = `node ${fixturePath}`;
+	kitQmdCommand = ["node", fixturePath];
 	process.env.FAKE_QMD_LOG = logPath;
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
 });
 
 afterAll(() => {
 	releaseLock(lockPath);
+	kitQmdCommand = undefined;
 	delete process.env.FAKE_QMD_LOG;
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
 	rmSync(dir, { recursive: true, force: true });

@@ -14,7 +14,7 @@ Register in pi's `settings.json` packages array:
 
 ## Configuration
 
-- `QMD_INDEX_COMMAND` — how to invoke qmd, whitespace-split into argv (e.g. `"enclave unboxexec -- qmd"`). Default: `enclave unboxexec -- qmd` when `ENCLAVE_SANDBOX=1`, otherwise plain `qmd`.
+- `piKit.qmdindex.command` (settings.json, argv array) — how to invoke qmd, e.g. `["enclave", "unboxexec", "--", "qmd"]`. Default: `enclave unboxexec -- qmd` when `ENCLAVE_SANDBOX=1`, otherwise plain `qmd`. (The old `QMD_INDEX_COMMAND` env var is gone; pi-kit config is unified in `piKit`.)
 
 ## Behavior notes
 
@@ -23,6 +23,6 @@ Register in pi's `settings.json` packages array:
 - Fire-and-forget: dedup via a Set, one update at a time; failed runs re-queue their paths for the next settle.
 - Status shows a generic "updating index…" (no file counts); the entry after completion carries the parsed qmd summary. Failures notify with the last 400 chars of qmd output.
 
-Inside an SRT sandbox (`ENCLAVE_SANDBOX=1`), qmd must run via the `enclave unboxexec` hop; the auto-detected default handles this, or set `QMD_INDEX_COMMAND` explicitly.
+Inside an SRT sandbox (`ENCLAVE_SANDBOX=1`), qmd must run via the `enclave unboxexec` hop; the auto-detected default handles this, or set `piKit.qmdindex.command` explicitly.
 
 See the [current migration and operating note](../../docs/ai-context/handovers/qmd-index/20261216-qmd-index-migration.md) and the [original historical handover](../../docs/ai-context/archive/qmd-index/INDEX.md).

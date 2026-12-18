@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { qmdCommand, runQmd } from "../src/qmd";
+import { kitCommand, qmdCommand, runQmd } from "../src/qmd";
 
 const saved = { ...process.env };
 
@@ -7,19 +7,27 @@ afterEach(() => {
 	process.env = { ...saved };
 });
 
-test("QMD_INDEX_COMMAND override wins and whitespace-splits", () => {
-	process.env.QMD_INDEX_COMMAND = "enclave unboxexec -- qmd";
-	expect(qmdCommand()).toEqual(["enclave", "unboxexec", "--", "qmd"]);
+const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+
+test("piKit.qmdindex.command wins as an argv array; malformed falls back", () => {
+	expect(kitCommand(kitPi({ qmdindex: { command: ["enclave", "unboxexec", "--", "qmd"] } }))).toEqual([
+		"enclave",
+		"unboxexec",
+		"--",
+		"qmd",
+	]);
+	expect(kitCommand(kitPi({ qmdindex: { command: "enclave unboxexec" } }))).toBeUndefined();
+	expect(kitCommand(kitPi({ qmdindex: { command: [] } }))).toBeUndefined();
+	expect(kitCommand(kitPi({}))).toBeUndefined();
+	expect(qmdCommand(kitCommand(kitPi({ qmdindex: { command: ["x"] } })))).toEqual(["x"]);
 });
 
 test("sandbox default goes through the unboxexec hop", () => {
-	delete process.env.QMD_INDEX_COMMAND;
 	process.env.ENCLAVE_SANDBOX = "1";
 	expect(qmdCommand()).toEqual(["enclave", "unboxexec", "--", "qmd"]);
 });
 
 test("plain default outside the sandbox", () => {
-	delete process.env.QMD_INDEX_COMMAND;
 	delete process.env.ENCLAVE_SANDBOX;
 	expect(qmdCommand()).toEqual(["qmd"]);
 });

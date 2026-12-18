@@ -1,10 +1,12 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { acquireLock, LOCK_PATH, releaseLock } from "./lock";
-import { EMBED_TIMEOUT_MS, runQmd, UPDATE_TIMEOUT_MS } from "./qmd";
+import { EMBED_TIMEOUT_MS, kitCommand, qmdCommand, runQmd, UPDATE_TIMEOUT_MS } from "./qmd";
 import { stripAnsi, summarize, tail } from "./summarize";
 
 export default function (pi: ExtensionAPI, options?: { lockPath?: string }): void {
+	// Durable qmd invocation override from the shared piKit.qmdindex section (default: sandbox-aware).
+	const prefix = kitCommand(pi) ?? qmdCommand();
 	// lockPath is a test seam only; real runs always share /tmp/qmd-index.lock.
 	const lockPath = options?.lockPath ?? LOCK_PATH;
 	pi.registerEntryRenderer("qmd-index", (entry, { expanded }, theme) => {
@@ -27,9 +29,9 @@ export default function (pi: ExtensionAPI, options?: { lockPath?: string }): voi
 		dirty.clear();
 		ctx?.ui?.setStatus?.("qmd-index", "updating index…");
 		try {
-			const upd = await runQmd(["update"], UPDATE_TIMEOUT_MS);
+			const upd = await runQmd(["update"], UPDATE_TIMEOUT_MS, prefix);
 			if (!upd.ok) throw new Error(`qmd update failed: ${tail(upd.output)}`);
-			const emb = await runQmd(["embed"], EMBED_TIMEOUT_MS);
+			const emb = await runQmd(["embed"], EMBED_TIMEOUT_MS, prefix);
 			if (!emb.ok) throw new Error(`qmd embed failed: ${tail(emb.output)}`);
 			pi.appendEntry("qmd-index", {
 				summary: summarize(upd.output + emb.output),
