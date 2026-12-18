@@ -31,7 +31,8 @@
 	},
 	"dependencies": {
 		"pi-kit-contracts": "workspace:*",
-		"typebox": "^1.3.7"
+		"typebox": "^1.3.7",
+		"pi-kit-config": "workspace:*"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",

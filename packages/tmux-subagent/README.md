@@ -107,7 +107,7 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
 **默认不注册**：未配置时主模型看不到这个工具，promptGuidelines 也不注入（零开销）。开启即配置：
 
-- 环境变量 `PI_ADVISOR_MODEL=provider/id:thinking` → 开，且用该模型
+- settings.json `piKit.tmuxsubagent.advisorModel: "provider/id:thinking"` → 开，且用该模型（默认值；面板文件 `model` 仍逐字段优先）
 - `~/.pi/agent/subagent_advisor.json`（可用 `PI_CODING_AGENT_DIR` 重定向目录）：
 
   ```json
@@ -122,14 +122,14 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
   配了 `model` 即视为启用；`enabled: true` 而不配 `model` 则**不开**（advisor 的意义在更强的模型，沿用默认模型没有意义），pi 会在会话里提示补配置；`enabled: false` 显式关闭。
 
-优先级：`PI_ADVISOR_MODEL` 环境变量 > 配置文件 `model`。只配 `enabled: true` 而没有模型不会开启。模型/thinking 由配置决定，调用方不能通过参数传 `--model`。
+优先级：面板配置文件逐字段优先于 settings.json `piKit.tmuxsubagent`（`advisorEnabled`/`advisorModel`/`advisorDisabledModels`/`verificationEnabled`/`verificationMinChangedFiles`）。只配 `enabled: true` 而没有模型不会开启。模型/thinking 由配置决定，调用方不能通过参数传 `--model`。
 
 按主模型禁用可在 `advisor.disabledModels` 配置：
 
 - 带 `/` 的项匹配完整的 `provider/id`，不带 `/` 的项只匹配模型 `id`；支持 `*` 通配符，匹配不区分大小写。
 - 例如 `"openai/gpt-4o"`、`"google/gemini-2.5-flash-*"`、`"kimi-k2"`。主模型的 thinking 档位不参与匹配。
 - 命中后 advisor 工具会被移出当前会话的 active tools，页脚显示 `advisor:off（主模型禁用）`；切换到未命中的主模型后会在下一轮恢复。
-- `PI_ADVISOR_MODEL` 仍只负责指定 advisor 子 agent 的模型，`disabledModels` 对当前主模型的过滤仍然生效。
+- `piKit.tmuxsubagent.advisorModel` 指定 advisor 子 agent 的默认模型，`disabledModels` 对当前主模型的过滤仍然生效。
 
 ### 快捷设置（`/advisor` 命令）
 
@@ -143,7 +143,7 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 - **开关：下次启动 pi 生效**。工具是否注册在扩展加载时决定，本会话内无法即时增删。页脚状态会显示未生效的改动（如 `advisor:on →off(重启)`）。
 - 改动**即时写回** `~/.pi/agent/subagent_advisor.json`（读-改-写，保留未知字段；旧的 `vccCli` 键只是被原样留着，已无代码读取）。
 - 页脚常驻显示当前状态：开关取本会话已生效值，模型取下次调用将使用的值（如 `advisor:on · kimi-k3:max`）。
-- 设了环境变量 `PI_ADVISOR_MODEL` 时，它优先于配置文件：面板会明确警告，且不再显示基于文件开关的「重启后生效」箭头。
+- 旧环境变量 `PI_ADVISOR_MODEL` 已删除：`piKit.tmuxsubagent.advisorModel` 是持久默认值，面板文件的 `model` 仍优先。
 
 ### 为什么不再需要 vcc 取证
 
@@ -155,7 +155,7 @@ advisor 早期是「自包含 context + 简报」的流程，靠 pi-vcc 把主�
 
 `web_research` 把联网搜索/抓取委派给 tmux 隔离的 web-research 子 agent：原始搜索结果与网页正文全部留在子 agent 上下文里，主会话只读蒸馏后的结论（写入 `/tmp/pi-sub-<name>/result.md`，每条附来源 URL）。它复用 spawn_sub 的全部基础设施，只是给子 agent 换了简报模板、系统提示词，并把工具限制为 `read,bash,edit`（另显式排除 pi 的整文件 write）+ pi-web-access 联网工具（默认 `web_search` / `source_check` / `fetch_content` / `get_search_content`，实际名单运行时从 pi-web-access 的 `web-search.json` 解析 `toolNames` 与 `tools.*.enabled` 得出，与扩展真实注册的工具保持同步）；bash 仅限搜索/检索相关的辅助工作。
 
-子 agent 的联网工具由启动器直接用 pi 的公开 CLI 参数挂载：`webResearchPresetFlags()` 拼 `--extension <pi-web-access 入口>`（路径查找在 `src/core/web-access.ts`：环境变量 `PI_WEB_ACCESS_EXTENSION`，设了就只信它，指向不存在的路径按「未找到」处理，不静默回退；否则 Node 解析 `pi-web-access/package.json`；否则同级 checkout），再加上 `--append-system-prompt` 注入研究纪律。全局安装了 pi-web-access 也没关系：重复挂载同一入口在 pi 侧是幂等的，面板照常工作。若最终找不到，面板没有联网工具，简报要求把失败原因写进交付物并停止。
+子 agent 的联网工具由启动器直接用 pi 的公开 CLI 参数挂载：`webResearchPresetFlags()` 拼 `--extension <pi-web-access 入口>`（路径查找在 `src/core/web-access.ts`：settings.json `piKit.tmuxsubagent.webAccessEntry`，设了就只信它，指向不存在的路径按「未找到」处理，不静默回退；否则 Node 解析 `pi-web-access/package.json`；否则同级 checkout），再加上 `--append-system-prompt` 注入研究纪律。全局安装了 pi-web-access 也没关系：重复挂载同一入口在 pi 侧是幂等的，面板照常工作。若最终找不到，面板没有联网工具，简报要求把失败原因写进交付物并停止。
 
 主会话默认不带任何联网工具，一切搜索/抓取都走 `web_research`（工具 guideline 强导向），防止原始网页内容进入主会话上下文。任务模式的 `spawn_sub` 子 agent 不注入引导变量，保持无网；任务中途要搜的活儿由主会话拆给 `web_research`。
 

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { WATCHDOG_TOOL } from "../completion/profile";
+import { kitStringField } from "../core/config";
 import { shQuote } from "../core/tmux";
 import { resolveWebAccessDir } from "../core/web-access";
 
@@ -152,8 +153,8 @@ const WEB_RESEARCH_APPEND_PROMPT = `Additional rules for this web-research sessi
 
 /** Empty result means pi-web-access was not found: the pane then has no web tools and the brief says to stop. */
 function webAccessExtensionFlag(): string[] {
-	const env = process.env.PI_WEB_ACCESS_EXTENSION?.trim();
-	if (env && existsSync(env)) return ["--extension", env];
+	const kitEntry = kitStringField("webAccessEntry");
+	if (kitEntry && existsSync(kitEntry)) return ["--extension", kitEntry];
 	const dir = resolveWebAccessDir();
 	if (dir !== undefined) {
 		const entry = join(dir, "index.ts");

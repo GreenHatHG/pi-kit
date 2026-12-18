@@ -177,7 +177,7 @@ export function notifyAdvisorMissingModel(pi: ExtensionAPI): void {
 		},
 		(_event: unknown, ctx: { ui: { notify(text: string, level: string): void } }) => {
 			ctx.ui.notify(
-				"advisor is not on: subagent_advisor.json has advisor.enabled: true but no advisor.model. Set advisor.model in subagent_advisor.json or set the PI_ADVISOR_MODEL env var",
+				"advisor is not on: no advisor model. Set piKit.tmuxsubagent.advisorModel in settings.json, or advisor.model in subagent_advisor.json",
 				"warning",
 			);
 		},

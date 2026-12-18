@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { type KitSection, piKitSection } from "pi-kit-config";
 
 /** The ":" suffixes pi --model accepts; a level pi does not know stays part of the model id. */
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -50,6 +51,25 @@ export function readAdvisorFileConfig(): AdvisorFileConfig {
 	return readConfig().advisor ?? {};
 }
 
+// ── Shared piKit defaults ─────────────────────────────────────────────────────────────────────
+// settings.json piKit.tmuxsubagent carries the durable defaults; the panel-written
+// subagent_advisor.json remains the runtime store and wins per field where it has a value.
+let kit: KitSection | undefined;
+
+/** Factory-time: snapshot the shared piKit.tmuxsubagent section (read-only; the panel never writes it). */
+export function loadKitConfig(pi: { getSettings(): unknown }): void {
+	kit = piKitSection(pi, "tmuxsubagent");
+}
+
+function kitRaw(key: string): unknown {
+	return kit?.[key];
+}
+
+export function kitStringField(key: string): string | undefined {
+	const v = kitRaw(key);
+	return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+}
+
 function readVerificationFileConfig(): VerificationFileConfig {
 	return readConfig().verification ?? {};
 }
@@ -70,10 +90,17 @@ const positiveInt = (v: unknown, fallback: number): number =>
 
 export function resolveVerification(): VerificationSettings {
 	const v = readVerificationFileConfig();
-	return {
-		enabled: v.enabled !== false,
-		minChangedFiles: positiveInt(v.minChangedFiles, 3),
-	};
+	// Per-field precedence: panel file > piKit.tmuxsubagent > built-in default.
+	const kitEnabled = kitRaw("verificationEnabled");
+	const kitMin = kitRaw("verificationMinChangedFiles");
+	const enabled = v.enabled ?? (typeof kitEnabled === "boolean" ? kitEnabled : true);
+	const min =
+		v.minChangedFiles !== undefined
+			? positiveInt(v.minChangedFiles, 3)
+			: typeof kitMin === "number" && kitMin > 0
+				? Math.floor(kitMin)
+				: 3;
+	return { enabled, minChangedFiles: min };
 }
 
 /** Read-modify-write: keys this extension does not own must survive a write. */
@@ -138,12 +165,11 @@ function normalizeDisabledModels(value: unknown): string[] | undefined {
 	return models.length > 0 ? models : undefined;
 }
 
-/** Model for the next call: PI_ADVISOR_MODEL wins over the config file, and `enabled` is ignored. */
+/** Model for the next call: the panel-written file wins over piKit.tmuxsubagent.advisorModel. */
 export function resolveAdvisorModel(): string | undefined {
-	const env = process.env.PI_ADVISOR_MODEL?.trim();
-	if (env) return env;
 	const m = readAdvisorFileConfig().model?.trim();
-	return m || undefined;
+	if (m) return m;
+	return kitStringField("advisorModel");
 }
 
 interface AdvisorSettings {
@@ -158,12 +184,15 @@ interface AdvisorSettings {
 /** A model string turns advisor on; `enabled: true` alone does not (advisor needs a different model to be worth a round trip). */
 export function resolveAdvisor(): AdvisorSettings {
 	const a = readAdvisorFileConfig();
-	const disabledModels = normalizeDisabledModels(a.disabledModels);
-	const env = process.env.PI_ADVISOR_MODEL?.trim();
-	if (env) return { enabled: true, model: env, disabledModels };
-	if (a.enabled === false) return { enabled: false, disabledModels };
-	if (a.model?.trim()) return { enabled: true, model: a.model.trim(), disabledModels };
-	if (a.enabled === true) return { enabled: false, disabledModels, missingModel: true };
+	const disabledModels =
+		normalizeDisabledModels(a.disabledModels) ?? normalizeDisabledModels(kitRaw("advisorDisabledModels"));
+	// Per-field precedence: panel file > piKit.tmuxsubagent > built-in defaults.
+	const kitEnabled = kitRaw("advisorEnabled");
+	const enabled = a.enabled ?? (typeof kitEnabled === "boolean" ? kitEnabled : undefined);
+	const model = a.model?.trim() || kitStringField("advisorModel");
+	if (model) return { enabled: true, model, disabledModels };
+	if (enabled === false) return { enabled: false, disabledModels };
+	if (enabled === true) return { enabled: false, disabledModels, missingModel: true };
 	return { enabled: false, disabledModels };
 }
 

@@ -1,7 +1,7 @@
 /**
  * `/advisor` panel + footer status. The switch is read at extension load, so it applies next pi start;
  * model and thinking are read per call, so they apply next call. A switch that is not in effect yet
- * shows as `→on(restart)` / `→off(restart)`, and PI_ADVISOR_MODEL outranks the panel.
+ * shows as `→on(restart)` / `→off(restart)`.
  */
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { DynamicBorder, getSettingsListTheme } from "@earendil-works/pi-coding-agent";
@@ -62,7 +62,6 @@ function shortModel(spec: string): string {
 function paintStatus(ctx: ExtensionContext, session: SessionAdvisor): void {
 	const theme = ctx.ui.theme;
 	const file = readAdvisorFileConfig();
-	const envOverride = !!process.env.PI_ADVISOR_MODEL?.trim();
 	const nextModel = resolveAdvisorModel() ?? session.model;
 	const parts: string[] = [];
 	if (session.disabledByMainModel) {
@@ -71,7 +70,7 @@ function paintStatus(ctx: ExtensionContext, session: SessionAdvisor): void {
 	} else if (session.enabled) {
 		parts.push(theme.fg("accent", "advisor:on"));
 		if (nextModel) parts.push(theme.fg("muted", `· ${shortModel(nextModel)}`));
-		if (!envOverride && file.enabled === false) parts.push(theme.fg("warning", "→off(restart)"));
+		if (file.enabled === false) parts.push(theme.fg("warning", "→off(restart)"));
 	} else {
 		parts.push(theme.fg("muted", "advisor:off"));
 		if (file.enabled === true) parts.push(theme.fg("accent", "→on(restart)"));
@@ -205,7 +204,6 @@ function buildModelPicker(
 
 async function openAdvisorPanel(ctx: ExtensionContext, session: SessionAdvisor): Promise<void> {
 	const file = readAdvisorFileConfig();
-	const envOverride = process.env.PI_ADVISOR_MODEL?.trim();
 	const parsed = parseModelSpec(file.model);
 	let draftEnabled = file.enabled !== false && !!parsed.model;
 	let draftModel = parsed.model;
@@ -216,18 +214,6 @@ async function openAdvisorPanel(ctx: ExtensionContext, session: SessionAdvisor):
 		const container = new Container();
 		container.addChild(new DynamicBorder((s) => theme.fg("accent", s)));
 		container.addChild(new Text(theme.fg("accent", theme.bold("advisor settings")), 0, 0));
-		if (envOverride) {
-			container.addChild(
-				new Text(
-					theme.fg(
-						"warning",
-						`Env var PI_ADVISOR_MODEL=${envOverride} wins and overrides the model here: changing the model below has no effect`,
-					),
-					0,
-					0,
-				),
-			);
-		}
 		container.addChild(
 			new Text(
 				theme.fg("muted", "Model / thinking level: apply next advisor call　·　Switch: applies next pi start"),
