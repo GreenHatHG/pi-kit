@@ -1,0 +1,9 @@
+[user]
+	name = GreenHatHG
+	email = greenhat2333@gmail.com
+[core]
+	autocrlf = input
+[http]
+	postBuffer = 524288000
+[pull]
+	rebase = false
