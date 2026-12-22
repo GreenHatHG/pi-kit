@@ -10,23 +10,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { CHUNK_CHARS_ENV, DEFAULT_CHUNK_CHARS, PANE_FLAGS, paneFlags } from "../src/core/pane";
+import { loadKitConfig, resolveDeliverableWriteChunkMaxChars } from "../src/core/config";
+import { DEFAULT_CHUNK_CHARS, PANE_FLAGS, paneFlags } from "../src/core/pane";
 import { chunkChars, pathIsAllowed, payloadChars, setupWriteFence } from "../src/session/write-fence";
 import { useArgv } from "./helpers/argv";
 
 let dir: string;
 let restoreArgv: (() => void) | undefined;
-let restoreCapEnv: (() => void) | undefined;
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "wfence-"));
 });
 
 afterEach(() => {
+	loadKitConfig(undefined);
 	restoreArgv?.();
 	restoreArgv = undefined;
-	restoreCapEnv?.();
-	restoreCapEnv = undefined;
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -39,15 +38,14 @@ function usePane(opts: { artifact?: string; cap?: string } = {}): void {
 	restoreArgv = useArgv(flags);
 }
 
-/** The operator knob, which the launcher reads in the main session. */
 function useOperatorCap(value: string | undefined): void {
-	const before = process.env[CHUNK_CHARS_ENV];
-	if (value === undefined) delete process.env[CHUNK_CHARS_ENV];
-	else process.env[CHUNK_CHARS_ENV] = value;
-	restoreCapEnv = () => {
-		if (before === undefined) delete process.env[CHUNK_CHARS_ENV];
-		else process.env[CHUNK_CHARS_ENV] = before;
-	};
+	loadKitConfig({
+		getSettings: () => ({
+			piKit: {
+				tmuxsubagent: value === undefined ? {} : { deliverableWriteChunkMaxChars: Number(value) },
+			},
+		}),
+	});
 }
 
 const paths = {
@@ -197,6 +195,13 @@ describe("paneFlags (launcher side)", () => {
 		const args = paneFlags(paths, { watchdog: true });
 		const i = args.indexOf(`--${PANE_FLAGS.chunkChars}`);
 		expect(args[i + 1]).toBe(String(DEFAULT_CHUNK_CHARS));
+	});
+
+	test("a missing or invalid setting resolves to the default", () => {
+		useOperatorCap("0");
+		expect(resolveDeliverableWriteChunkMaxChars()).toBe(DEFAULT_CHUNK_CHARS);
+		useOperatorCap("invalid");
+		expect(resolveDeliverableWriteChunkMaxChars()).toBe(DEFAULT_CHUNK_CHARS);
 	});
 
 	test("the pane identity flags are all present", () => {

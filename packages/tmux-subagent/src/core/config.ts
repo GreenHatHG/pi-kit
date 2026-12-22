@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { type KitSection, piKitSection } from "pi-kit-config";
 import { DEFAULT_MAX_ROUNDS } from "../launch/verdict";
 
+export const DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS = 4000;
+
 /** The ":" suffixes pi --model accepts; a level pi does not know stays part of the model id. */
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
@@ -40,6 +42,13 @@ function kitRaw(key: string): unknown {
 export function kitStringField(key: string): string | undefined {
 	const v = kitRaw(key);
 	return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+}
+
+export function resolveDeliverableWriteChunkMaxChars(): number {
+	const value = kitRaw("deliverableWriteChunkMaxChars");
+	return typeof value === "number" && Number.isInteger(value) && value > 0
+		? value
+		: DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS;
 }
 
 /** Advisor round budget (assistant messages); 0 = unlimited, still bounded by the 30-min fork timeout. */

@@ -1,6 +1,7 @@
 /** Brief templates for the remaining modes: each template is the sub-agent's only source of context.
  * (advisor no longer goes through this flow: it forks the main session's transcript, see launch/advisor-fork.ts) */
 import { WATCHDOG_TOOL } from "../completion/profile";
+import { resolveDeliverableWriteChunkMaxChars } from "../core/config";
 import { SOCKET } from "../core/tmux";
 
 function buildCompletionSection(useWatchdog: boolean): string {
@@ -12,9 +13,10 @@ function buildCompletionSection(useWatchdog: boolean): string {
 `;
 }
 
-/** Never state the numeric cap here: the fence's block reason names it, and a copy in the brief goes stale. */
+/** Include the configured per-call cap so the model can split sections before a tool call. */
 function buildChunkedWriteSection(): string {
-	return `- Build the deliverable in order with deliverable_append: one call per section, each chunk well under the API payload limits; the file grows section by section, no skeleton needed. Never put the whole deliverable in one tool call — oversized payloads fail on some APIs before the call reaches you, and the run dies with nothing written. Use edit only to fix or insert into already-written text`;
+	const cap = resolveDeliverableWriteChunkMaxChars();
+	return `- Build the deliverable in order with deliverable_append: one call per section, each chunk at most ${cap} characters; the file grows section by section, no skeleton needed. Never put the whole deliverable in one tool call — oversized payloads fail on some APIs before the call reaches you, and the run dies with nothing written. Use edit only to fix or insert into already-written text`;
 }
 
 /** useWatchdog = wrap up via watchdog_decide (false = pi -p, which exits on its own, no wrap-up action). */

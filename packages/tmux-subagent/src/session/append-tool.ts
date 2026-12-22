@@ -12,7 +12,7 @@ import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { type ExtensionAPI, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { flagValue, PANE_FLAGS } from "../core/pane";
+import { DEFAULT_CHUNK_CHARS, flagValue, PANE_FLAGS, paneChunkChars } from "../core/pane";
 
 /** The deliverable path this pane was launched with; undefined in a main session. */
 export function artifactPath(): string | undefined {
@@ -28,6 +28,7 @@ function tailOf(content: string): string {
 export function setupAppendTool(pi: ExtensionAPI): void {
 	const target = artifactPath();
 	if (!target) return;
+	const chunkMaxChars = paneChunkChars() ?? DEFAULT_CHUNK_CHARS;
 
 	pi.registerTool({
 		name: "deliverable_append",
@@ -35,7 +36,7 @@ export function setupAppendTool(pi: ExtensionAPI): void {
 		description: [
 			`Append one chunk to your deliverable file (${target}) — the ONLY way to build it up.`,
 			"No path parameter: every call targets the deliverable. First call creates it, later calls append at the end.",
-			"Build the deliverable in order, one section per call; each call's content is capped (characters) by the write fence.",
+			`Build the deliverable in order, one section per call; content is limited to ${chunkMaxChars} characters per call.`,
 			"Correcting earlier text: use edit.",
 		].join(" "),
 		parameters: Type.Object({

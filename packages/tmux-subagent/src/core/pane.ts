@@ -14,6 +14,7 @@
 
 import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS, resolveDeliverableWriteChunkMaxChars } from "./config";
 import type { SubagentPaths } from "./paths";
 
 /** Every name starts with `pi-kit-`, so it cannot collide with a pi flag or another extension's flag. */
@@ -66,16 +67,10 @@ function hasFlag(name: string): boolean {
 	return process.argv.slice(2).some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
 }
 
-/**
- * Default per-call write payload cap, in characters: ~1000 English tokens / 2000-3000 CJK.
- * `PI_SUB_WRITE_CHUNK_CHARS` is an operator knob read in the MAIN session only — it is turned into a
- * flag for the pane, so it never becomes an inherited secret. An invalid value means gate off.
- */
-export const DEFAULT_CHUNK_CHARS = 4000;
-export const CHUNK_CHARS_ENV = "PI_SUB_WRITE_CHUNK_CHARS";
+export const DEFAULT_CHUNK_CHARS = DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS;
 
 function resolveChunkChars(): string {
-	return process.env[CHUNK_CHARS_ENV]?.trim() || String(DEFAULT_CHUNK_CHARS);
+	return String(resolveDeliverableWriteChunkMaxChars());
 }
 
 /** Parsed once at factory time: the launch line never changes while the process lives. */
