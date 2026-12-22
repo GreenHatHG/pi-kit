@@ -5,6 +5,7 @@ import { registerPaneFlags, resolveProcessRole } from "./core/pane";
 import { launchSub } from "./launch/launch";
 import { taskMode, verificationMode, webResearchMode } from "./modes/types";
 import { setupAppendTool } from "./session/append-tool";
+import { setupSubagentCompletion } from "./session/completion";
 import { setupSubagentSelfCheck } from "./session/gate";
 import { setupSubagentReaper } from "./session/reap";
 import { setupVerificationGate } from "./session/verification-gate";
@@ -31,6 +32,7 @@ export default async function (pi: ExtensionAPI) {
 	if (role.kind === "sub") {
 		// no delegation tools inside a pane: nesting is off by design
 		setupSubagentSelfCheck(pi, role);
+		setupSubagentCompletion(pi, role);
 		// both inert unless the launch passed --pi-kit-artifact
 		setupWriteFence(pi);
 		setupAppendTool(pi);

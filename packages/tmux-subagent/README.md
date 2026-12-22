@@ -20,11 +20,9 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
   ├── brief.md    主会话启动前生成：任务目标 + 从主会话蒸馏出的背景 + 工具使用策略
   │               + 交付物要求 + 行为边界
   ├── result.md   子 agent 写的交付物。等待方以 exit 文件判断这次委派成败
-  ├── exit        子 agent 的退出码：0 = 正常收尾；非 0 = 失败；
-  │               文件不存在 = 进程被强杀或崩溃（watchdog 路径由 ON_STOP 预写 0，
-  │               -p 路径由 pane shell 写入 pi 的真实退出码）
-  └── log         子 agent 的输出日志（仅 -p 回退路径写入，批处理运行输出，用于
-                  排查；watchdog 路径的画面在 tmux pane 里，回看读会话 jsonl）
+  ├── exit        子 agent 的退出码：0 = 正常收尾且有交付物；96 = 用户正常退出；98 = 收尾时没有交付物；其他非 0 = 失败；
+  │               文件不存在 = 进程被强杀或崩溃（watchdog 路径由 ON_STOP 写入结果，非 watchdog 路径由 settle/quit 写入）
+  ├── log         子 agent 的 stderr 日志（watchdog 路径也会写入，用于排查扩展加载错误）
   └── signals.log 子 agent 的飞行记录仪（诊断用）：运行中收到的外部信号、崩溃与退出码，
                   同步逐行落盘。排查「exit=0 却没有 result.md」的假成功时先读它：
                   有 signal 行 = 被外部信号杀（pi 收到 SIGTERM/SIGHUP 会优雅退出，
@@ -33,23 +31,17 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
 ### 启动与收尾流程
 
-全部用 tmux 自带功能，扩展本身不做额外魔法。收尾机制按 **watchdog 扩展是否加载**分两路
-（launchSub 时用 `pi.getCommands()` 探测 `/watchdog` 命令：主会话与子 agent 共享同一份
-扩展配置，主会话探测到 = 子 agent 里也有；子 agent 的开启由本扩展传 `--pi-kit-watchdog` +
-`--pi-kit-watchdog-config` 决定，加载即开启）。注意：探测假设 pi-watchdog 是经全局 packages 或项目配置安装的；如果主会话
-是用 `pi -e` 临时挂载 watchdog 启动的，子 agent（裸 `pi` 启动）加载不到它——这种场景下
-子 agent 内的自检会立刻写非 0 exit（97）并发完成信号，让等待方快速失败，而不是静默挂死。
-
+全部使用交互式 `pi`。watchdog 只负责任务完成时的显式收尾；没有 watchdog 时，子 agent 在一个非 aborted 的 `agent_settled` 事件上收尾。
 1. 用 tmux 新开一个后台 session 运行子 agent：
 
    ```bash
-   # watchdog 路径（默认，watchdog 已加载）
+   # watchdog 开启：交互式 pi，完成时由 watchdog_decide 触发 ON_STOP
    TMUX= tmux -L pi-sub new-session -d \
-     'pi --pi-kit-pane --pi-kit-watchdog --pi-kit-exit … --pi-kit-done … --pi-kit-debug … --pi-kit-artifact … --pi-kit-chunk-chars … --pi-kit-watchdog-config "timeout=5 max=50 mode=keep" --pi-kit-watchdog-pidfile … --pi-kit-watchdog-on-stop <引号包住的 shell 链> "Read the brief at …" 2> log ; echo $? > exit'
+     'pi --pi-kit-pane --pi-kit-watchdog --pi-kit-exit … --pi-kit-done … --pi-kit-debug … --pi-kit-artifact … --pi-kit-chunk-chars … --pi-kit-watchdog-config "timeout=5 max=50 mode=keep" --pi-kit-watchdog-pidfile … --pi-kit-watchdog-on-stop <引号包住的 shell 链> "Read the brief at …" 2> log ; pi_status=$?; if [ ! -e exit ]; then echo "$pi_status" > exit; fi'
 
-   # -p 回退路径（watchdog 未安装或被禁用）
+   # watchdog 未开启：交互式 pi，agent_settled 负责判断交付物并结束 pane
    TMUX= tmux -L pi-sub new-session -d \
-     'pi -p --pi-kit-pane --pi-kit-exit … --pi-kit-done … --pi-kit-debug … --pi-kit-artifact … --pi-kit-chunk-chars … "Read the brief at …" > log 2>&1 ; echo $? > exit'
+     'pi --pi-kit-pane --pi-kit-exit … --pi-kit-done … --pi-kit-debug … --pi-kit-artifact … --pi-kit-chunk-chars … "Read the brief at …"; pi_status=$?; if [ ! -e exit ]; then echo "$pi_status" > exit; fi'
    ```
 
    - **为什么面板契约走 CLI 参数而不是环境变量**：`tmux -e` 写的是 session 环境，面板里起的**每一个子进程**都会继承。一个被面板用 bash 拉起来的嵌套 pi 会因此认为「我就是面板」，把 97 写进**父运行**的 exit 文件并释放父方的 wait-for（真实事故：父会话提前读到失败码，而面板还在干）；同时继承的 `--pi-kit-artifact` 围栏会把父交付物当成自己的写入目标。argv 属于单个进程，不会传下去，所以这类错误从根上消失。坑：**主会话与面板必须跑同一个版本的包**——旧版不认这些 flag，pi 会直接报 `Unknown options: --pi-kit-pane…` 并 exit 1（环境变量时代没这个耦合）。
@@ -66,10 +58,7 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
      exit 缺失误判为崩溃）→ 用 wait-for 发完成信号 → 关闭 tmux 会话（pi 收到 SIGHUP
      走优雅退出，pane shell 一并死掉，抢不到机会用真实退出码覆盖预写的 0）。这样不需要
      子 agent 再跑一轮 bash 命令（之前试过，遇到 API 429 故障时等待方会永久挂起，踩过坑）。
-   - **-p 回退路径**：`pi -p` 跑完这一个回合进程就退出（pane 命令链结束、会话随之自动
-     关闭），真实退出码由 pane shell 写入 exit 文件；不需要 ON_STOP 钩子，也不注入
-     watchdog 参数。advisor 模式下 `watchdog_decide` 会从 `--tools` 里滤掉，
-     brief/system prompt 相应收尾文案换成「写完即结束」。pi 会话默认保存，可回看。
+   - **没有 watchdog 的路径**：仍然使用交互式 `pi`。一个非 `aborted` 的 `agent_settled` 是最终边界：`result.md` 非空写 exit `0`，没有交付物写 exit `98`，然后通知等待方并关闭该 pane。Esc 只中断当前回合，不结束子 agent。正常退出（Ctrl+D 遵循 Pi 默认的空编辑器规则，或 `/quit`）写 exit `96`；`/new`、`/resume`、`/fork` 和 reload 不写 `96`。
 
 2. 两条路都再注册一个 pane-died 钩子兜底：子 agent 进程异常退出（崩溃/被杀）时也发完成
    信号。等待方发现 exit 文件缺失，就能识别出这是异常终止。
