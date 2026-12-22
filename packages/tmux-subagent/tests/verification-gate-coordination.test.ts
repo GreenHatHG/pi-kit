@@ -5,13 +5,13 @@
  * started verification rounds on an unchanged tree.
  */
 
-import { writeFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ROUND_LIMIT } from "../src/core/config";
 import { PANE_FLAGS } from "../src/core/pane";
-import { setupVerificationGate, type VerificationGate } from "../src/session/verification-gate";
+import { applyLedger, setupVerificationGate, type VerificationGate } from "../src/session/verification-gate";
 import { type GateEnv, useGateEnv, writeGateConfig } from "./gate-env";
 import { useArgv } from "./helpers/argv";
 
@@ -137,6 +137,57 @@ describe("verification gate × watchdog check window", () => {
 });
 
 describe("verification gate × settle message", () => {
+	test("exclude removes an existing /tmp scratch file and replays from the ledger", async () => {
+		const rt = mockPi();
+		const gate = setupVerificationGate(rt.pi);
+		const file = await rt.change(join("/tmp", `verification-scratch-${Date.now()}.mjs`));
+		const result = gate.exclude([file], "temporary reproduction script");
+		expect(result).toEqual({ excluded: [file], skipped: [], rejected: [] });
+		expect(gate.state.pending).toHaveLength(0);
+		await rt.start();
+		expect(gate.state.pending).toHaveLength(0);
+	});
+
+	test("exclude rejects an existing non-/tmp file", async () => {
+		const rt = mockPi();
+		const gate = setupVerificationGate(rt.pi);
+		const file = await rt.change();
+		const result = gate.exclude([file], "temporary test");
+		expect(result.excluded).toEqual([]);
+		expect(result.rejected[0]).toContain("outside /tmp");
+		expect(gate.state.pending.map((c) => c.path)).toContain(file);
+	});
+
+	test("reconcile removes a missing untracked project scratch file", async () => {
+		const rt = mockPi();
+		const gate = setupVerificationGate(rt.pi);
+		const file = join(process.cwd(), `.verification-moved-${Date.now()}.mjs`);
+		applyLedger(gate.state, { kind: "change", path: file, mtime: 1 });
+		gate.reconcile();
+		expect(gate.state.pending).toHaveLength(0);
+	});
+
+	test("reconcile keeps a missing untracked file in another project pending", async () => {
+		const rt = mockPi();
+		const gate = setupVerificationGate(rt.pi);
+		const otherProject = join(env.dir, "other-project");
+		const file = join(otherProject, "scratch.mjs");
+		mkdirSync(otherProject, { recursive: true });
+		applyLedger(gate.state, { kind: "change", path: file, mtime: 1 });
+		gate.reconcile();
+		expect(gate.state.pending.map((c) => c.path)).toContain(file);
+	});
+	test("reconcile prunes missing /tmp and untracked project files", async () => {
+		const rt = mockPi();
+		const gate = setupVerificationGate(rt.pi);
+		const tmpFile = await rt.change(join("/tmp", `verification-missing-${Date.now()}.mjs`));
+		const projectFile = join(process.cwd(), `.verification-missing-${Date.now()}.mjs`);
+		applyLedger(gate.state, { kind: "change", path: projectFile, mtime: 1 });
+		unlinkSync(tmpFile);
+		gate.reconcile();
+		expect(gate.state.pending.map((c) => c.path)).not.toContain(projectFile);
+		expect(gate.state.pending.map((c) => c.path)).not.toContain(tmpFile);
+	});
 	test("five edits produce ONE message, not five", async () => {
 		const rt = mockPi();
 		setupVerificationGate(rt.pi);

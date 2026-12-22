@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ROUND_LIMIT } from "../src/core/config";
-import { setupVerificationGate, type VerificationGate } from "../src/session/verification-gate";
+import { applyLedger, setupVerificationGate, type VerificationGate } from "../src/session/verification-gate";
 import { setupVerification } from "../src/tools/verification";
 import { type GateEnv, useGateEnv } from "./gate-env";
 
@@ -79,6 +79,23 @@ function spendBudget(gate: VerificationGate): void {
 }
 
 describe("verification tool × round budget", () => {
+	test("exclude action updates the gate without launching a verifier", async () => {
+		const rt = harness();
+		const file = join("/tmp", `verification-tool-${Date.now()}.mjs`);
+		writeFileSync(file, "temporary");
+		applyLedger(rt.gate.state, { kind: "change", path: file, mtime: 1 });
+		const res = await rt.tool.execute(
+			"c1",
+			{ action: "exclude", paths: [file], reason: "temporary test script" },
+			undefined,
+			undefined,
+			rt.ctx,
+		);
+		expect(res.content[0]?.text).toContain(`Excluded: ${file}`);
+		expect(rt.gate.state.pending).toHaveLength(0);
+		expect(rt.launched()).toBe(0);
+	});
+
 	test("at the round limit the tool refuses to spawn another verifier", async () => {
 		const rt = harness();
 		spendBudget(rt.gate);

@@ -102,18 +102,43 @@ export function setupVerification(pi: ExtensionAPI, gate: VerificationGate, laun
 			'verification brief: if the user request still has unresolved ambiguity in position/ownership/which-element semantics ("where does it go", "whose data"), do NOT write the brief — settle it with the user (grill) first; a silent assumption here costs a full wasted verify round.',
 		],
 		parameters: Type.Object({
-			question: Type.String({
-				description:
-					"The original user task: quote the user's request verbatim, then list acceptance criteria as concrete testable behaviors with every ambiguous point resolved explicitly; mark guesses as ASSUMPTION:. Never derive it from your own plan or diff summary, and never put expected values observed from running the implementation here",
-			}),
+			action: Type.Optional(
+				Type.Union([Type.Literal("verify"), Type.Literal("exclude")], {
+					description: 'Use "verify" to start the verifier or "exclude" to mark /tmp scratch files out of scope.',
+				}),
+			),
+			question: Type.Optional(
+				Type.String({
+					description:
+						"For verify: the original task and concrete acceptance criteria. Required unless action is exclude.",
+				}),
+			),
+			paths: Type.Optional(
+				Type.Array(Type.String(), { description: "For exclude: changed scratch paths under /tmp." }),
+			),
+			reason: Type.Optional(
+				Type.String({ description: "For exclude: why these files are throwaway scratch, not deliverables." }),
+			),
 			context: Type.Optional(
 				Type.String({
 					description:
-						"Files changed (absolute paths), the approach taken, and any caveats. Do not paste test results or claim things work — the verifier runs its own checks",
+						"For verify: changed files, approach, and caveats. Do not paste test results or claim things work.",
 				}),
 			),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const action = params.action ?? "verify";
+			if (action === "exclude") {
+				const result = gate.exclude(params.paths ?? [], params.reason ?? "");
+				const lines = [
+					result.excluded.length > 0 ? `Excluded: ${result.excluded.join(", ")}` : "No files excluded.",
+					...result.rejected.map((reason) => `Cannot exclude ${reason}`),
+					...result.skipped.map((reason) => `Skipped ${reason}`),
+				];
+				return startedToolResult(lines.join("\n"));
+			}
+			if (!params.question?.trim())
+				return startedToolResult('The "question" parameter is required when action is "verify".');
 			// the tool_call brake blocks this first; repeated so the budget holds via any other entry point
 			const refusal = gate.refusalToVerify();
 			if (refusal) return startedToolResult(refusal);

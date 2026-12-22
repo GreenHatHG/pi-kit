@@ -3,12 +3,7 @@
  * The event wiring (tool_call / agent_settled) is covered in verification-gate-coordination.test.ts.
  */
 import { describe, expect, test } from "vitest";
-import {
-	ROUND_LIMIT,
-	resolveAdvisor,
-	resolveVerification,
-	type VerificationSettings,
-} from "../src/core/config";
+import { ROUND_LIMIT, resolveAdvisor, resolveVerification, type VerificationSettings } from "../src/core/config";
 import {
 	applyLedger,
 	distinctPaths,

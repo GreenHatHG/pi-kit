@@ -14,15 +14,7 @@ import { writeFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { flagValue, PANE_FLAGS, registerPaneFlags } from "../core/pane";
-import {
-	type AdvisorVerdict,
-	buildVerdictArtifact,
-	DEFAULT_MAX_ROUNDS,
-	MAX_NUDGES,
-	parseRoundsFlag,
-	VERDICT_CHOICES,
-	wrapUpAction,
-} from "./verdict";
+import { type AdvisorVerdict, buildVerdictArtifact, parseRoundsFlag, VERDICT_CHOICES, wrapUpAction } from "./verdict";
 
 const VERDICTS = VERDICT_CHOICES;
 

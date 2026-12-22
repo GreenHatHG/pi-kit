@@ -6,8 +6,9 @@
  * refused until the human speaks again. Enforcement is a refusal at the tool_call (always true when
  * read, cannot pile up) plus at most one settle message built from live state.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isEditToolResult, isWriteToolResult } from "@earendil-works/pi-coding-agent";
 import {
@@ -27,6 +28,8 @@ const ENTRY_TYPE = "verification-gate";
 
 /** Every injected message starts with this, so the transcript shows its source. */
 const GATE_PREFIX = "[verification gate]";
+const SCRATCH_GUIDANCE =
+	' Throwaway scratch files under /tmp may use action "exclude"; exclusion does not delete files. Do not exclude project deliverables or user-requested outputs.';
 
 export type Verdict = "PASS" | "FAIL" | "PARTIAL";
 
@@ -39,6 +42,8 @@ interface PendingChange {
 /** One line in the gate's ledger, persisted as a custom entry. */
 type LedgerEntry =
 	| { kind: "change"; path: string; mtime: number }
+	| { kind: "exclude"; path: string; reason: string }
+	| { kind: "prune"; path: string; reason: string }
 	| { kind: "verifier"; artifactPath: string }
 	| { kind: "verdict"; verdict: Verdict; artifactPath: string; paths: string[] }
 	/** Real human input: a new burst with a fresh round budget. */
@@ -94,6 +99,8 @@ function resetState(s: GateState): void {
 export function applyLedger(s: GateState, entry: LedgerEntry): void {
 	if (entry.kind === "change") {
 		s.pending.push({ path: entry.path, mtime: entry.mtime });
+	} else if (entry.kind === "exclude" || entry.kind === "prune") {
+		s.pending = s.pending.filter((c) => c.path !== entry.path);
 	} else if (entry.kind === "verifier") {
 		s.roundsUsed += 1;
 		s.verifierArtifactPath = entry.artifactPath;
@@ -132,6 +139,47 @@ export function ticketOf(s: GateState): Ticket {
 /** The non-trivial threshold counts files, not writes. */
 export function distinctPaths(pending: PendingChange[]): string[] {
 	return [...new Set(pending.map((c) => c.path))];
+}
+
+const TMP_ROOT = resolve("/tmp");
+
+function isUnderRoot(filePath: string, root: string): boolean {
+	const rel = relative(root, filePath);
+	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/** undefined means the path is not inside a Git worktree. */
+function isTracked(filePath: string): boolean | undefined {
+	const directory = dirname(filePath);
+	let root: string;
+	try {
+		root = execFileSync("git", ["-C", directory, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+	} catch {
+		return undefined;
+	}
+	const repoRelative = relative(root, filePath);
+	if (!repoRelative || repoRelative.startsWith("..")) return undefined;
+	try {
+		execFileSync("git", ["-C", root, "ls-files", "--error-unmatch", "--", repoRelative], { stdio: "ignore" });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function missingPathCanBePruned(filePath: string, projectRoot: string): boolean {
+	return isUnderRoot(filePath, TMP_ROOT) || (isUnderRoot(filePath, projectRoot) && isTracked(filePath) === false);
+}
+
+function currentProjectRoot(): string {
+	try {
+		const root = execFileSync("git", ["-C", process.cwd(), "rev-parse", "--show-toplevel"], {
+			encoding: "utf8",
+		}).trim();
+		return root ? resolve(root) : resolve(process.cwd());
+	} catch {
+		return resolve(process.cwd());
+	}
 }
 
 /** Last `VERDICT: X` line wins. */
@@ -174,6 +222,10 @@ export function refuseDone(s: GateState, cfg: VerificationSettings): string | un
 
 export interface VerificationGate {
 	readonly state: GateState;
+	/** Reconcile missing files without touching the filesystem. */
+	reconcile(): void;
+	/** Mark known /tmp scratch files excluded without deleting or moving them. */
+	exclude(paths: string[], reason: string): { excluded: string[]; skipped: string[]; rejected: string[] };
 	refusalToVerify(): string | undefined;
 	recordVerifierStarted(artifactPath: string): void;
 	/** Undefined when nothing is running, the report is missing, the round covered no file, or no verdict line yet. `expectedArtifactPath` records only if that verifier is still the running one. */
@@ -197,6 +249,7 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 	// A wait_user stop is the model deliberately waiting on the user: not a completion, so the gate
 	// must not speak into that pause. Consumed by the next settle.
 	let waitUserStop = false;
+	let projectRoot = currentProjectRoot();
 
 	function record(entry: LedgerEntry): void {
 		pi.appendEntry(ENTRY_TYPE, entry);
@@ -212,6 +265,67 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 			}
 		}
 	}
+
+	function reconcile(): void {
+		for (const path of distinctPaths(state.pending)) {
+			if (!existsSync(path) && missingPathCanBePruned(path, projectRoot)) {
+				record({
+					kind: "prune",
+					path,
+					reason: isUnderRoot(path, TMP_ROOT) ? "Missing /tmp scratch file" : "Missing untracked file",
+				});
+			}
+		}
+	}
+
+	function exclude(paths: string[], reason: string): { excluded: string[]; skipped: string[]; rejected: string[] } {
+		reconcile();
+		const excluded: string[] = [];
+		const skipped: string[] = [];
+		const rejected: string[] = [];
+		const cleanReason = reason.trim();
+		for (const rawPath of [...new Set(paths)]) {
+			const filePath = resolve(rawPath);
+			if (!state.pending.some((c) => c.path === filePath)) {
+				skipped.push(`${filePath}: not in the pending verification list`);
+				continue;
+			}
+			if (!cleanReason) {
+				rejected.push(`${filePath}: a reason is required`);
+				continue;
+			}
+			if (!isUnderRoot(filePath, TMP_ROOT)) {
+				if (existsSync(filePath)) {
+					rejected.push(`${filePath}: outside /tmp; keep it as a deliverable or move the temporary file to /tmp first`);
+					continue;
+				}
+				if (isTracked(filePath) === false) {
+					record({ kind: "exclude", path: filePath, reason: cleanReason });
+					excluded.push(filePath);
+					continue;
+				}
+				rejected.push(`${filePath}: missing project files must be untracked before exclusion`);
+				continue;
+			}
+			record({ kind: "exclude", path: filePath, reason: cleanReason });
+			excluded.push(filePath);
+		}
+		return { excluded, skipped, rejected };
+	}
+
+	function scratchHint(message: string): string {
+		return `${message}${SCRATCH_GUIDANCE}`;
+	}
+
+	function injectScratchRule(event: unknown): void {
+		const e = event as { systemPromptOptions?: { sections?: Record<string, string> } };
+		if (!e.systemPromptOptions) return;
+		e.systemPromptOptions.sections ??= {};
+		e.systemPromptOptions.sections.verification_scratch =
+			"Use /tmp for temporary test scripts, reproduction scripts, logs, and generated results. Do not create temporary files in a project directory. If you create one there by mistake, move it to /tmp or keep it as a deliverable.";
+	}
+
+	pi.on("before_agent_start", injectScratchRule);
 
 	// only successful write/edit results count: a blocked or failed call changed nothing
 	if (isMain) {
@@ -258,26 +372,37 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 					if (state.warnedBurst !== state.burst) {
 						record({ kind: "limit-warn" });
 						ctx.ui.notify(
-							`verification: ${ROUND_LIMIT} rounds used in this burst — automatic work stopped, the user decides (unverified: ${distinctPaths(state.pending).join(", ") || "none"})`,
+							`${scratchHint(
+								`verification: ${ROUND_LIMIT} rounds used in this burst — automatic work stopped, the user decides (unverified: ${distinctPaths(state.pending).join(", ") || "none"})`,
+							)}`,
 							"warning",
 						);
 					}
 					return { block: true, reason: msg };
 				};
-				if (e.toolName === "verification") return limitMessage(refuseVerification(state, cfg));
-				if (e.toolName === "edit" || e.toolName === "write") return limitMessage(refuseEdit(state, cfg));
+				if (e.toolName === "verification") {
+					reconcile();
+					return limitMessage(e.input?.action === "exclude" ? undefined : refuseVerification(state, cfg));
+				}
+				if (e.toolName === "edit" || e.toolName === "write") {
+					reconcile();
+					return limitMessage(refuseEdit(state, cfg));
+				}
 				if (e.toolName === "watchdog_decide") {
 					if (e.input?.decision !== "done") return undefined;
 					// a check turn has no usable tools: the demand goes out in the post-stop settle instead
 					if (checkWindowOpen) return undefined;
+					reconcile();
 					const doneMsg = refuseDone(state, cfg);
-					if (doneMsg) return limitMessage(doneMsg);
+					if (doneMsg) return limitMessage(scratchHint(doneMsg));
 					// the wrap-up goes through (blocking it would wedge the session), so warn the user here
 					const left = distinctPaths(state.pending);
 					if (cfg.enabled && state.roundsUsed >= ROUND_LIMIT && left.length > 0 && state.warnedBurst !== state.burst) {
 						record({ kind: "limit-warn" });
 						ctx.ui.notify(
-							`verification: wrapping up with ${left.length} unverified file(s) after ${ROUND_LIMIT} rounds — ${left.join(", ")}`,
+							`${scratchHint(
+								`verification: wrapping up with ${left.length} unverified file(s) after ${ROUND_LIMIT} rounds — ${left.join(", ")}`,
+							)} The user decides what remains in scope.`,
 							"warning",
 						);
 					}
@@ -307,6 +432,7 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 
 				const cfg = resolveVerification();
 				if (!cfg.enabled) return;
+				reconcile();
 				if (state.nudgedBurst === state.burst) return;
 				// a spent burst already refused edits and rounds: another message adds nothing
 				if (state.roundsUsed >= ROUND_LIMIT) return;
@@ -324,7 +450,7 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 						: "";
 				const triage = state.failStreak >= FAIL_SOFT_LIMIT ? ` ${triageNote(state.failStreak)}` : "";
 				pi.sendUserMessage(
-					`${GATE_PREFIX} ${paths.length} changed file(s) are unverified: ${paths.join(", ")}.${stale} ${where} Do not report completion until a verdict covers them.${triage}`,
+					`${GATE_PREFIX} ${paths.length} changed file(s) are unverified: ${paths.join(", ")}.${stale} ${where} Run verification, or use action "exclude" for throwaway scratch files under /tmp. Exclusion does not delete files. Do not exclude project deliverables or user-requested outputs. Do not report completion until the remaining files are covered by a verdict.${triage}`,
 					{ deliverAs: "followUp" },
 				);
 			},
@@ -354,6 +480,16 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 				note: "Rebuild the ledger from session entries on start/resume/reload",
 			},
 			(_event: unknown, ctx: ExtensionContext) => {
+				if (typeof ctx.cwd === "string" && ctx.cwd) {
+					try {
+						const root = execFileSync("git", ["-C", ctx.cwd, "rev-parse", "--show-toplevel"], {
+							encoding: "utf8",
+						}).trim();
+						if (root) projectRoot = resolve(root);
+					} catch {
+						projectRoot = resolve(ctx.cwd);
+					}
+				}
 				replay(ctx);
 			},
 		);
@@ -380,10 +516,14 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 
 	return {
 		state,
+		reconcile,
+		exclude,
 		refusalToVerify() {
+			reconcile();
 			return refuseVerification(state, resolveVerification());
 		},
 		recordVerifierStarted(artifactPath: string): void {
+			reconcile();
 			record({ kind: "verifier", artifactPath });
 		},
 		recordVerdictFromReport(expectedArtifactPath?: string) {
