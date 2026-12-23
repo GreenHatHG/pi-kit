@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildCoachText } from "../src/coach";
 import { DEFAULT_CONFIG, readKitConfig } from "../src/config";
+import commitGuard from "../src/index";
 
 const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
 
@@ -78,6 +79,59 @@ describe("readKitConfig", () => {
 	});
 });
 
+describe("commit-guard session flag", () => {
+	it.each([undefined, "OFF", "anything"])("keeps the guard active for flag value %j", async (value) => {
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+		let execCalls = 0;
+		const pi = {
+			registerFlag: () => undefined,
+			getFlag: () => value,
+			getSettings: () => ({}),
+			on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler),
+			exec: async () => {
+				execCalls += 1;
+				return { code: 1, stdout: "", stderr: "" };
+			},
+		};
+		commitGuard(pi as never);
+		await handlers.get("session_start")?.(
+			{},
+			{
+				cwd: "/nonexistent-project-for-sure",
+				ui: { setWidget: () => undefined, notify: () => undefined },
+				sessionManager: { getBranch: () => [] },
+			},
+		);
+		expect(execCalls).toBe(1);
+	});
+
+	it("registers the opt-out flag and stays inert when it is off", async () => {
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+		const widgets: unknown[] = [];
+		let execCalls = 0;
+		const pi = {
+			registerFlag: (name: string) => expect(name).toBe("pi-kit-commit-guard"),
+			getFlag: () => "off",
+			getSettings: () => ({}),
+			on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler),
+			exec: async () => {
+				execCalls += 1;
+				return { code: 0, stdout: "", stderr: "" };
+			},
+		};
+		commitGuard(pi as never);
+		const ctx = {
+			cwd: "/nonexistent-project-for-sure",
+			ui: { setWidget: (_key: string, value: unknown) => widgets.push(value) },
+			sessionManager: { getBranch: () => [] },
+		};
+
+		await handlers.get("session_start")?.({}, ctx);
+		expect(execCalls).toBe(0);
+		expect(widgets.at(-1)).toBeUndefined();
+		expect(await handlers.get("before_agent_start")?.({}, ctx)).toBeUndefined();
+	});
+});
 describe("buildCoachText", () => {
 	it("mentions both limits and the user-commit workflow", () => {
 		const text = buildCoachText(DEFAULT_CONFIG);

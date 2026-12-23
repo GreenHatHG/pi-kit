@@ -41,6 +41,7 @@ describe("watchdog flag names", () => {
 			PANE_FLAGS.debugLog,
 			PANE_FLAGS.artifact,
 			PANE_FLAGS.chunkChars,
+			PANE_FLAGS.commitGuard,
 			PANE_FLAGS.socket,
 			PANE_FLAGS.verdictArtifact,
 		]).toEqual([
@@ -51,6 +52,7 @@ describe("watchdog flag names", () => {
 			"pi-kit-debug",
 			"pi-kit-artifact",
 			"pi-kit-chunk-chars",
+			"pi-kit-commit-guard",
 			"pi-kit-socket",
 			"pi-kit-verdict",
 		]);
@@ -74,6 +76,13 @@ describe("watchdog flag values", () => {
 
 	test("the batch path passes no watchdog flags at all", () => {
 		expect(resolveCompletion(false, paths).watchdogArgs).toEqual([]);
+	});
+
+	test("every pane disables commit-guard", () => {
+		const args = paneFlags(paths, { watchdog: true });
+		const i = args.indexOf(`--${PANE_FLAGS.commitGuard}`);
+		expect(i).toBeGreaterThanOrEqual(0);
+		expect(args[i + 1]).toBe("off");
 	});
 
 	test("no watchdog flag on the pane line when the batch profile runs", () => {

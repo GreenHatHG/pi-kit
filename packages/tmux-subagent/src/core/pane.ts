@@ -26,6 +26,7 @@ export const PANE_FLAGS = {
 	debugLog: "pi-kit-debug",
 	artifact: "pi-kit-artifact",
 	chunkChars: "pi-kit-chunk-chars",
+	commitGuard: "pi-kit-commit-guard",
 	socket: "pi-kit-socket",
 	verdictArtifact: "pi-kit-verdict",
 	rounds: "pi-kit-rounds",
@@ -127,6 +128,8 @@ export function paneFlags(paths: SubagentPaths, opts: { watchdog: boolean }): st
 		paths.artifactPath,
 		`--${PANE_FLAGS.chunkChars}`,
 		resolveChunkChars(),
+		`--${PANE_FLAGS.commitGuard}`,
+		"off",
 	];
 	if (opts.watchdog) args.push(`--${PANE_FLAGS.watchdog}`);
 	return args;

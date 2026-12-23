@@ -19,6 +19,7 @@ import {
 } from "./measure.ts";
 
 const WIDGET_KEY = "commit-guard";
+const DISABLE_FLAG = "pi-kit-commit-guard";
 /** customType for the persisted coach marker entry. */
 const COACH_CUSTOM_TYPE = "commit-guard-coach";
 /** Tools whose results can carry the soft reminder. */
@@ -30,6 +31,13 @@ function hasCoachEntry(branch: Array<{ type?: string; customType?: string }>): b
 }
 
 export default function (pi: ExtensionAPI) {
+	pi.registerFlag(DISABLE_FLAG, {
+		type: "string",
+		description: 'Disable commit-guard for this session with "off" (used by read-only subagents).',
+	});
+
+	const disabledForSession = (): boolean => pi.getFlag(DISABLE_FLAG) === "off";
+
 	/** Resolved config; undefined until session_start, or when the project disables the guard. */
 	let config: GuardConfig | undefined;
 	/** True while cwd is a usable git work tree. */
@@ -86,6 +94,13 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
+		if (disabledForSession()) {
+			config = undefined;
+			gitAvailable = false;
+			reminderLevel = "none";
+			ctx.ui.setWidget(WIDGET_KEY, undefined);
+			return;
+		}
 		const kit = await readKitConfig(pi, ctx.cwd);
 		config = kit.config;
 		if (kit.legacyFileUsed) {
@@ -101,6 +116,7 @@ export default function (pi: ExtensionAPI) {
 
 	// Coach: tell the model the limits up front, before it modifies anything in this session.
 	pi.on("before_agent_start", async (_event, ctx) => {
+		if (disabledForSession()) return undefined;
 		if (!config?.enabled || !config.coach) return undefined;
 		if (hasCoachEntry(ctx.sessionManager.getBranch())) return undefined;
 		try {
@@ -119,7 +135,7 @@ export default function (pi: ExtensionAPI) {
 
 	// Soft reminder: measure after file-touching tool results; append one line on level transitions.
 	pi.on("tool_result", async (event, ctx) => {
-		if (!GUARDED_TOOLS.has(event.toolName)) return undefined;
+		if (disabledForSession() || !GUARDED_TOOLS.has(event.toolName)) return undefined;
 		const measured = await measureNow(ctx);
 		if (!measured || !config) return undefined;
 		const { summed, level } = measured;
@@ -136,11 +152,13 @@ export default function (pi: ExtensionAPI) {
 
 	// Widget refresh after each turn.
 	pi.on("turn_end", async (_event, ctx) => {
+		if (disabledForSession()) return;
 		await refreshWidget(ctx);
 	});
 
 	// Report at run end: the LLM has finished its work; now tell the user to handle the commit.
 	pi.on("agent_settled", async (_event, ctx) => {
+		if (disabledForSession()) return;
 		await refreshWidget(ctx);
 		const measured = await measureNow(ctx);
 		if (measured?.level !== "over" || !config) return;
@@ -152,7 +170,7 @@ export default function (pi: ExtensionAPI) {
 
 	// Last chance visibility: still over the limit when the session ends.
 	pi.on("session_shutdown", async (_event, ctx) => {
-		if (!config?.enabled || !gitAvailable) return;
+		if (disabledForSession() || !config?.enabled || !gitAvailable) return;
 		try {
 			const stats = await measureDiff(ctx.cwd, config, pi);
 			if (stats.unavailable) return;
