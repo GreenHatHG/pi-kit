@@ -1,3 +1,5 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { acquireLock, LOCK_PATH, releaseLock } from "./lock";
@@ -21,6 +23,27 @@ export default function (pi: ExtensionAPI, options?: { lockPath?: string }): voi
 	let running = false;
 	let ctx: ExtensionContext | undefined;
 
+	async function reportFailure(subcommand: "update" | "embed", output: string, files: string[]): Promise<void> {
+		for (const file of files) dirty.add(file);
+		const command = `qmd ${subcommand}`;
+		const summary = `${command} failed`;
+		let detail: string;
+		try {
+			const dir = await mkdtemp("/tmp/qmd-index-failure-");
+			const path = join(dir, "output.log");
+			await writeFile(path, `command: ${command}\n\n--- output ---\n${output}`, { mode: 0o600, flag: "wx" });
+			detail = `Full output: ${path}`;
+		} catch (error) {
+			detail = `Could not save failure log: ${error instanceof Error ? error.message : String(error)}`;
+			ctx?.ui?.notify?.(`qmd-index: ${summary}. ${detail}\nLast output: ${tail(output)}`, "error");
+			pi.appendEntry("qmd-index", { summary, output: `${summary}. ${detail}` });
+			return;
+		}
+		const message = `${summary}. ${detail}`;
+		pi.appendEntry("qmd-index", { summary: message, output: message });
+		ctx?.ui?.notify?.(`qmd-index: ${message}`, "error");
+	}
+
 	async function flush(): Promise<void> {
 		if (running || dirty.size === 0) return;
 		if (!acquireLock(lockPath)) return; // another agent is updating; retry next settle
@@ -30,9 +53,15 @@ export default function (pi: ExtensionAPI, options?: { lockPath?: string }): voi
 		ctx?.ui?.setStatus?.("qmd-index", "updating index…");
 		try {
 			const upd = await runQmd(["update"], UPDATE_TIMEOUT_MS, prefix);
-			if (!upd.ok) throw new Error(`qmd update failed: ${tail(upd.output)}`);
+			if (!upd.ok) {
+				await reportFailure("update", upd.output, files);
+				return;
+			}
 			const emb = await runQmd(["embed"], EMBED_TIMEOUT_MS, prefix);
-			if (!emb.ok) throw new Error(`qmd embed failed: ${tail(emb.output)}`);
+			if (!emb.ok) {
+				await reportFailure("embed", emb.output, files);
+				return;
+			}
 			pi.appendEntry("qmd-index", {
 				summary: summarize(upd.output + emb.output),
 				output: `${stripAnsi(upd.output).trim()}\n${stripAnsi(emb.output).trim()}`,
@@ -62,7 +91,8 @@ export default function (pi: ExtensionAPI, options?: { lockPath?: string }): voi
 		await flush();
 	});
 
-	pi.on("session_shutdown", async () => {
+	pi.on("session_shutdown", async (_event, context) => {
+		ctx = context;
 		await flush();
 	});
 }

@@ -13,6 +13,10 @@ if (sub === "update") {
 	}
 	console.log("\x1b[32mIndexed:\x1b[0m 2 new, 1 updated, 3 unchanged, 0 removed");
 } else if (sub === "embed") {
+	if (process.env.FAKE_QMD_EMBED_FAIL === "1") {
+		process.stderr.write("embed boom\n");
+		process.exit(1);
+	}
 	console.log("✓ Embedded 2/2 chunks in 0.4s");
 } else if (sub === "hang") {
 	setInterval(() => {}, 1000);

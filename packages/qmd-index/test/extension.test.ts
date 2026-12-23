@@ -59,6 +59,7 @@ beforeEach(() => {
 	kitQmdCommand = ["node", fixturePath];
 	process.env.FAKE_QMD_LOG = logPath;
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
+	delete process.env.FAKE_QMD_EMBED_FAIL;
 });
 
 afterAll(() => {
@@ -66,6 +67,7 @@ afterAll(() => {
 	kitQmdCommand = undefined;
 	delete process.env.FAKE_QMD_LOG;
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
+	delete process.env.FAKE_QMD_EMBED_FAIL;
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -97,17 +99,43 @@ test("failed update re-queues paths and notifies, next settle succeeds", async (
 	fake.handlers.get("tool_call")!({ toolName: "write", input: { path: "/tmp/a.md" } }, {});
 	await settle(fake);
 
-	expect(fake.entries.length).toBe(0);
+	expect(fake.entries.length).toBe(1);
+	expect(fake.entries[0]?.data).toMatchObject({ summary: expect.stringContaining("qmd update failed") });
 	expect(fake.ui.notify.length).toBe(1);
 	expect(fake.ui.notify[0]?.[0]).toContain("qmd update failed");
-	expect(fake.ui.notify[0]?.[0]).toContain("boom");
+	const message = fake.ui.notify[0]?.[0] ?? "";
+	const match = message.match(/Full output: (\/tmp\/qmd-index-failure-[^ ]+\/output\.log)/);
+	expect(match?.[1]).toBeDefined();
+	expect(readFileSync(match![1]!, "utf8")).toContain("boom");
 
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
 	await settle(fake);
-	expect(fake.entries.length).toBe(1);
-	expect(readFileSync(logPath, "utf8")).toBe("update\nupdate\nembed\n");
+	expect(fake.entries.length).toBe(2);
 });
 
+test("failed update saves full output to a temporary log", async () => {
+	const fake = createFakePi();
+	process.env.FAKE_QMD_UPDATE_FAIL = "1";
+	fake.handlers.get("tool_call")!({ toolName: "write", input: { path: "/tmp/a.md" } }, {});
+	await settle(fake);
+
+	const message = fake.ui.notify[0]?.[0] ?? "";
+	const match = message.match(/Full output: (\/tmp\/qmd-index-failure-[^ ]+\/output\.log)/);
+	expect(match?.[1]).toBeDefined();
+	expect(readFileSync(match![1]!, "utf8")).toBe("command: qmd update\n\n--- output ---\nboom\n");
+});
+
+test("failed embed saves full output to a temporary log", async () => {
+	const fake = createFakePi();
+	process.env.FAKE_QMD_EMBED_FAIL = "1";
+	fake.handlers.get("tool_call")!({ toolName: "write", input: { path: "/tmp/a.md" } }, {});
+	await settle(fake);
+
+	const message = fake.ui.notify[0]?.[0] ?? "";
+	const match = message.match(/Full output: (\/tmp\/qmd-index-failure-[^ ]+\/output\.log)/);
+	expect(match?.[1]).toBeDefined();
+	expect(readFileSync(match![1]!, "utf8")).toBe("command: qmd embed\n\n--- output ---\nembed boom\n");
+});
 test("held lock skips the flush without spawning", async () => {
 	const fake = createFakePi();
 	expect(acquireLock(lockPath)).toBe(true);
