@@ -2,17 +2,19 @@
  * Locate the pi-web-access package dir, so the web-research pane can load its entry with `--extension`.
  *
  * No absolute path is hard-coded: the checkout can sit anywhere. The piKit.tmuxsubagent.webAccessEntry
- * override is trusted absolutely — this function returns `dirname(webAccessEntry)` even when that path
- * does not exist, and never falls back to node resolution or a sibling checkout. Whether an entry file
- * is actually there is the
- * caller's check (modes/presets.ts looks for index.ts under the dir and emits no --extension if missing).
+ * override is trusted absolutely — after expanding `~/` and resolving a relative value against the
+ * agent dir (same convention as settings.json "packages"), this function returns its dirname even
+ * when that path does not exist, and never falls back to node resolution or a sibling checkout.
+ * Whether an entry file is actually there is the caller's check (modes/presets.ts looks for index.ts
+ * under the dir and emits no --extension if missing).
  */
 
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { kitStringField } from "./config";
+import { agentDir, kitStringField } from "./config";
 
 /** jiti (CJS transform) injects __filename; pure ESM has to fall back to import.meta.url. */
 function selfModulePath(): string {
@@ -28,7 +30,13 @@ function packageRoot(): string {
 /** sourceInfo.path is an extension entry file, so callers match tools on the package dir instead. */
 export function resolveWebAccessDir(): string | undefined {
 	const kitEntry = kitStringField("webAccessEntry");
-	if (kitEntry) return dirname(kitEntry);
+	if (kitEntry) {
+		// Same convention as settings.json "packages": relative paths resolve against the agent
+		// dir (~/.pi/agent), never against pi's launch cwd — a cwd-relative check broke silently
+		// whenever pi started outside ~/Projects/pi-kit.
+		const expanded = kitEntry.startsWith("~/") ? join(homedir(), kitEntry.slice(2)) : kitEntry;
+		return dirname(isAbsolute(expanded) ? expanded : join(agentDir(), expanded));
+	}
 	try {
 		const req = createRequire(selfModulePath());
 		return dirname(req.resolve("pi-web-access/package.json"));

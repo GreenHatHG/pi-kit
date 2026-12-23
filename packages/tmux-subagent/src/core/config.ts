@@ -10,7 +10,7 @@ export const DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS = 4000;
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
 
-function agentDir(): string {
+export function agentDir(): string {
 	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
 
