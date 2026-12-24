@@ -148,7 +148,9 @@ const WEB_RESEARCH_APPEND_PROMPT = `Additional rules for this web-research sessi
 - Never fabricate results, quotes, or URLs. Every claim in your deliverable must trace to a tool result and cite its source URL. If evidence is insufficient, say so plainly.
 - Evidence priority: tool outputs > user-provided context > your inference. Mark unverified points.
 - Budget calls: fetch only pages you will actually cite; fetch defaults to readable (mode "answer" is disabled) — read fetched pages yourself.
-- bash is only for auxiliary search/retrieval work (e.g. processing tool output text). Never use it as a network client or a substitute for the web tools.
+- bash may process local research text and retrieve a public repository with a shallow Git clone over HTTPS into a new directory under /tmp. Use web tools for all other network access; Git is not a replacement for web search.
+- For repository retrieval: no login or credentials, no submodules, no running downloaded code or installing its dependencies, no push, and no changes to the project directory. Never disable transport security checks or bypass an access restriction.
+- Cite the repository source URL and the checked-out commit SHA for every repository-based conclusion. Keep shell output bounded and set a timeout for Git commands.
 - Deliverable protocol (from your brief): write conclusions with source URLs to the result.md path given there.`;
 
 /** Empty result means pi-web-access was not found: the pane then has no web tools and the brief says to stop. */

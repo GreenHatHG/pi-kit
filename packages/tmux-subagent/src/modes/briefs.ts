@@ -122,7 +122,7 @@ ${context?.trim() || "(none)"}
 ${today} (use it to judge freshness and the recencyFilter value)
 
 ## Tool strategy
-- Do all web work with the web tools in your tool list (provided by pi-web-access)
+- Use the web tools in your tool list (provided by pi-web-access) for web search and page fetch; public repository retrieval via Git is the only network exception (see Boundaries)
 - fetch defaults to readable (the answer mode is disabled), so you read the pages yourself; fetch only the pages you will cite
 - Don't read long content whole: locate a single fact with the retrieval tool's findText, and fetch a full body by responseId
 - If this session has no web tools at all, web bootstrap failed: write the failure reason into the deliverable and stop at once; don't try other ways to get online
@@ -132,6 +132,8 @@ ${today} (use it to judge freshness and the recencyFilter value)
 ${buildChunkedWriteSection()}
 ${completion}
 ## Boundaries
-- Use bash only for auxiliary search/retrieval work (e.g. processing tool output text); never as a way to get online
+- bash may process local research text and retrieve a public repository with a shallow Git clone over HTTPS into a new directory under /tmp. Use web tools for all other network access; Git is not a replacement for web search.
+- For repository retrieval: no login or credentials, no submodules, no running downloaded code or installing its dependencies, no push, and no changes to the project directory. Never disable transport security checks or bypass an access restriction.
+- Cite the repository source URL and the checked-out commit SHA for every repository-based conclusion. Keep shell output bounded and set a timeout for Git commands.
 - tmux, if you use it at all: read-only inspection on -L ${SOCKET}; never kill anything, and never touch the default tmux server`;
 }
