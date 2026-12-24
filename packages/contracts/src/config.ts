@@ -1,5 +1,5 @@
-// Shared pi-kit settings, read from settings.json under the `piKit` key
-// (global ~/.pi/agent/settings.json, project .pi/settings.json; pi merges both).
+// Shared pi-kit settings, read from the GLOBAL settings.json under the `piKit` key
+// (~/.pi/agent/settings.json; project-level piKit overrides are deliberately not read).
 // A plugin reads only its own section: a section set for a plugin that is not
 // installed is simply never read, so the file is safe to share and pre-configure.
 

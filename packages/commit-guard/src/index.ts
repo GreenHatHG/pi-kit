@@ -101,14 +101,7 @@ export default function (pi: ExtensionAPI) {
 			ctx.ui.setWidget(WIDGET_KEY, undefined);
 			return;
 		}
-		const kit = await readKitConfig(pi, ctx.cwd);
-		config = kit.config;
-		if (kit.legacyFileUsed) {
-			ctx.ui.notify(
-				"commit-guard: .pi/commit-guard.json is legacy — move its keys to settings.json piKit.commitguard",
-				"warning",
-			);
-		}
+		config = readKitConfig();
 		reminderLevel = "none";
 		gitAvailable = (await git(["rev-parse", "--is-inside-work-tree"], ctx)) !== null;
 		await refreshWidget(ctx);

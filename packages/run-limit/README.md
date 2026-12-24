@@ -74,8 +74,8 @@ work-time fuse cannot help there — a single unbroken stream trips it only afte
 
 ## Config
 
-Settings.json, shared `piKit` section (global `~/.pi/agent/settings.json` or project
-`.pi/settings.json`; the project overrides matching keys):
+Settings.json, shared `piKit` section in the global `~/.pi/agent/settings.json` only
+(project-level `piKit` overrides are not read):
 
 ```json
 {

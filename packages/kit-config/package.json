@@ -6,6 +6,10 @@
 	"license": "MIT",
 	"types": "src/index.ts",
 	"main": "src/index.ts",
+	"exports": {
+		".": "./src/index.ts",
+		"./testing": "./src/testing.ts"
+	},
 	"scripts": {
 		"format": "biome format --write .",
 		"lint": "biome lint .",

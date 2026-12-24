@@ -1,79 +1,57 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { useAgentDir } from "pi-kit-config/testing";
+import { afterEach, describe, expect, it } from "vitest";
 import { buildCoachText } from "../src/coach";
 import { DEFAULT_CONFIG, readKitConfig } from "../src/config";
 import commitGuard from "../src/index";
 
-const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+let restoreAgentDir: (() => void) | undefined;
+
+afterEach(() => {
+	restoreAgentDir?.();
+	restoreAgentDir = undefined;
+});
 
 describe("readKitConfig", () => {
-	it("returns defaults when the settings section and the legacy file are absent", async () => {
-		const r = await readKitConfig(kitPi(undefined), "/nonexistent-project-for-sure");
-		expect(r.config).toEqual(DEFAULT_CONFIG);
-		expect(r.legacyFileUsed).toBe(false);
+	it("returns defaults when the settings section is absent", () => {
+		restoreAgentDir = useAgentDir({}).restore;
+		expect(readKitConfig()).toEqual(DEFAULT_CONFIG);
 	});
 
-	it("reads piKit.commitguard and skips the legacy file", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "cg-test-"));
-		try {
-			await mkdir(join(dir, ".pi"), { recursive: true });
-			await writeFile(join(dir, ".pi", "commit-guard.json"), JSON.stringify({ maxFiles: 99 }), "utf8");
-			const r = await readKitConfig(kitPi({ commitguard: { maxFiles: 3 } }), dir);
-			expect(r.config.maxFiles).toBe(3);
-			expect(r.legacyFileUsed).toBe(false);
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
+	it("reads piKit.commitguard", () => {
+		restoreAgentDir = useAgentDir({ commitguard: { maxFiles: 3 } }).restore;
+		expect(readKitConfig().maxFiles).toBe(3);
 	});
 
-	it("falls back per-field in the piKit section", async () => {
-		const r = await readKitConfig(
-			kitPi({ commitguard: { maxFiles: "ten", maxLines: -5, ignorePaths: [1, "*.lock", "ok"] } }),
-			"/nonexistent-project-for-sure",
-		);
-		expect(r.config.maxFiles).toBe(DEFAULT_CONFIG.maxFiles);
-		expect(r.config.maxLines).toBe(DEFAULT_CONFIG.maxLines);
+	it("falls back per-field in the piKit section", () => {
+		restoreAgentDir = useAgentDir({
+			commitguard: { maxFiles: "ten", maxLines: -5, ignorePaths: [1, "*.lock", "ok"] },
+		}).restore;
+		const config = readKitConfig();
+		expect(config.maxFiles).toBe(DEFAULT_CONFIG.maxFiles);
+		expect(config.maxLines).toBe(DEFAULT_CONFIG.maxLines);
 		// kitStringArray falls back wholesale on a mixed array: defaults, not a filtered guess
-		expect(r.config.ignorePaths).toEqual(DEFAULT_CONFIG.ignorePaths);
+		expect(config.ignorePaths).toEqual(DEFAULT_CONFIG.ignorePaths);
 	});
 
-	it("overrides numeric limits and flags from .pi/commit-guard.json", async () => {
+	it("the legacy .pi/commit-guard.json file is no longer read", async () => {
+		restoreAgentDir = useAgentDir({}).restore;
 		const dir = await mkdtemp(join(tmpdir(), "cg-test-"));
+		const prevCwd = process.cwd();
 		try {
+			// the old channel looked the file up under the session cwd — run there for a real probe
 			await mkdir(join(dir, ".pi"), { recursive: true });
 			await writeFile(
 				join(dir, ".pi", "commit-guard.json"),
 				JSON.stringify({ maxFiles: 3, maxLines: 100, enabled: false, coach: false }),
 				"utf8",
 			);
-			const r = await readKitConfig(kitPi(undefined), dir);
-			expect(r.config.maxFiles).toBe(3);
-			expect(r.config.maxLines).toBe(100);
-			expect(r.config.enabled).toBe(false);
-			expect(r.config.coach).toBe(false);
-			expect(r.legacyFileUsed).toBe(true);
+			process.chdir(dir);
+			expect(readKitConfig()).toEqual(DEFAULT_CONFIG);
 		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
-	});
-
-	it("falls back per-field on wrong types", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "cg-test-"));
-		try {
-			await mkdir(join(dir, ".pi"), { recursive: true });
-			await writeFile(
-				join(dir, ".pi", "commit-guard.json"),
-				JSON.stringify({ maxFiles: "ten", maxLines: -5, ignorePaths: [1, "*.lock", "ok"] }),
-				"utf8",
-			);
-			const r = await readKitConfig(kitPi(undefined), dir);
-			expect(r.config.maxFiles).toBe(DEFAULT_CONFIG.maxFiles);
-			expect(r.config.maxLines).toBe(DEFAULT_CONFIG.maxLines);
-			expect(r.config.ignorePaths).toEqual(["*.lock", "ok"]);
-			expect(r.legacyFileUsed).toBe(true);
-		} finally {
+			process.chdir(prevCwd);
 			await rm(dir, { recursive: true, force: true });
 		}
 	});

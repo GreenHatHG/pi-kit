@@ -133,7 +133,7 @@ result.md，结束时发一个信号通知主会话。除此之外的细节（wa
 
 - **模型 / 思考档位：下次调用 advisor 生效**。advisor 每次调用都新起子进程并现读配置，所以面板改完不必重启；模型列表可在会话限定模型（`--models`/`enabledModels`）非空时取限定集，否则取全部已配 auth 的可用模型；输入即模糊搜索，非空且不等于任何候选时列表顶部给一条「使用自定义」以覆盖本地 catalogue 里没有的模型。思考档位行只列出该模型支持的档位（`reasoning: false` 只给 `off`；`thinkingLevelMap[level] === null` 视为不支持被剔除；`xhigh`/`max` 必须显式映射），模型不在本地 catalogue 时退化为列出全部；切换模型后若原思考档位不被新模型支持，会自动重置为模型默认。
 - **开关：下次启动 pi 生效**。工具是否注册在扩展加载时决定，本会话内无法即时增删。页脚状态会显示未生效的改动（如 `advisor:on →off(重启)`）。
-- 改动**即时写回**全局 `settings.json` 的 `piKit.tmuxsubagent` 段（读-改-写，段外键原样保留；项目级 settings.json 若设了同名字段，读取时仍会盖过面板写入的全局值）。
+- 改动**即时写回**全局 `settings.json` 的 `piKit.tmuxsubagent` 段（读-改-写，段外键原样保留；只读全局文件，项目级 settings.json 的 `piKit` 覆盖一律不支持）。
 - 页脚常驻显示当前状态：开关取本会话已生效值，模型取下次调用将使用的值（如 `advisor:on · kimi-k3:max`）。
 - 旧环境变量 `PI_ADVISOR_MODEL` 与旧配置文件 `subagent_advisor.json` 均已删除：`piKit.tmuxsubagent` 是唯一配置源。
 

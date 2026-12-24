@@ -1,4 +1,5 @@
-import type { PiKitConfig, WatchdogOnErrorPolicy } from "pi-kit-contracts";
+import { piKitSection } from "pi-kit-config";
+import type { WatchdogOnErrorPolicy } from "pi-kit-contracts";
 import { DEFAULT_TIMEOUT_SECONDS } from "./constants.ts";
 import { paneConfig } from "./pane.ts";
 
@@ -13,10 +14,10 @@ export interface KitWatchdogConfig {
  * (/watchdog command, env, flag) stay untouched: this only carries cross-plugin composition
  * policy that has no command token. Missing section or missing value → "nudge".
  */
-export function readKitWatchdogConfig(pi: { getSettings(): unknown }): KitWatchdogConfig {
+export function readKitWatchdogConfig(): KitWatchdogConfig {
 	let raw: unknown;
 	try {
-		raw = (pi.getSettings() as { piKit?: PiKitConfig } | undefined)?.piKit?.watchdog?.onError;
+		raw = piKitSection("watchdog")?.onError;
 	} catch {
 		return { onError: "nudge" };
 	}

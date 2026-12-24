@@ -240,6 +240,9 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: '*'
         version: 1.5.2(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(ws@8.23.0)(zod@4.6.7)
+      pi-kit-config:
+        specifier: workspace:*
+        version: link:../kit-config
       pi-kit-contracts:
         specifier: workspace:*
         version: link:../contracts

@@ -8,7 +8,7 @@ import { stripAnsi, summarize, tail } from "./summarize";
 
 export default function (pi: ExtensionAPI, options?: { lockPath?: string }): void {
 	// Durable qmd invocation override from the shared piKit.qmdindex section (default: sandbox-aware).
-	const prefix = kitCommand(pi) ?? qmdCommand();
+	const prefix = kitCommand() ?? qmdCommand();
 	// lockPath is a test seam only; real runs always share /tmp/qmd-index.lock.
 	const lockPath = options?.lockPath ?? LOCK_PATH;
 	pi.registerEntryRenderer("qmd-index", (entry, { expanded }, theme) => {

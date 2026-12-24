@@ -1,66 +1,60 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
-import { DEFAULT_METRICS_CONFIG, loadConfig, readKitConfig } from "../src/config.ts";
+import { type AgentDirEnv, useAgentDir } from "pi-kit-config/testing";
+import { afterEach, describe, expect, test } from "vitest";
+import { DEFAULT_METRICS_CONFIG, readKitConfig } from "../src/config.ts";
+
+let dirEnv: AgentDirEnv | undefined;
+
+afterEach(() => {
+	dirEnv?.restore();
+	dirEnv = undefined;
+});
+
+/** Point the global-settings channel at a temp settings.json with this piKit.metrics section. */
+function useMetricsConfig(metrics: unknown): void {
+	dirEnv = useAgentDir({ metrics });
+}
 
 test("metrics default to enabled", () => {
 	expect(DEFAULT_METRICS_CONFIG).toEqual({ enabled: true });
 });
 
-test("a missing config file falls back to defaults, a present file wins", () => {
-	const directory = mkdtempSync(join(tmpdir(), "pi-metrics-config-"));
-	const path = join(directory, "extensions", "pi-metrics", "config.json");
-	try {
-		expect(loadConfig(path)).toEqual({ enabled: true });
-		mkdirSync(join(directory, "extensions", "pi-metrics"), { recursive: true });
-		writeFileSync(path, JSON.stringify({ enabled: false }), "utf8");
-		expect(loadConfig(path)).toEqual({ enabled: false });
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-test("unknown fields are ignored, a non-boolean enabled is rejected", () => {
-	const directory = mkdtempSync(join(tmpdir(), "pi-metrics-config-"));
-	const path = join(directory, "config.json");
-	try {
-		writeFileSync(path, JSON.stringify({ enabled: true, display: "on-stop" }), "utf8");
-		expect(loadConfig(path)).toEqual({ enabled: true });
-		writeFileSync(path, JSON.stringify({ enabled: "yes" }), "utf8");
-		expect(() => loadConfig(path)).toThrow(/enabled must be a boolean/);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
 describe("readKitConfig", () => {
-	const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+	test("a missing piKit section gives defaults", () => {
+		useMetricsConfig(undefined);
+		expect(readKitConfig()).toEqual({ enabled: true });
+	});
 
-	test("piKit.metrics wins over the legacy file and does not flag it", () => {
-		const directory = mkdtempSync(join(tmpdir(), "pi-metrics-kit-"));
-		try {
-			process.chdir(directory);
-			const legacy = join(directory, "extensions", "pi-metrics", "config.json");
-			mkdirSync(join(directory, "extensions", "pi-metrics"), { recursive: true });
-			writeFileSync(legacy, JSON.stringify({ enabled: false }), "utf8");
-			const r = readKitConfig(kitPi({ metrics: { enabled: true } }));
-			expect(r.config).toEqual({ enabled: true });
-			expect(r.legacyFileUsed).toBe(false);
-		} finally {
-			process.chdir(tmpdir());
-			rmSync(directory, { recursive: true, force: true });
-		}
+	test("piKit.metrics.controls enabled", () => {
+		useMetricsConfig({ enabled: false });
+		expect(readKitConfig()).toEqual({ enabled: false });
+		dirEnv!.restore();
+		useMetricsConfig({ enabled: true });
+		expect(readKitConfig()).toEqual({ enabled: true });
 	});
 
 	test("a malformed piKit section falls back to defaults, never throws", () => {
-		expect(readKitConfig(kitPi({ metrics: "x" })).config).toEqual(DEFAULT_METRICS_CONFIG);
-		expect(
-			readKitConfig({
-				getSettings: () => {
-					throw new Error("boom");
-				},
-			}).config,
-		).toEqual(DEFAULT_METRICS_CONFIG);
+		useMetricsConfig("x");
+		expect(readKitConfig()).toEqual(DEFAULT_METRICS_CONFIG);
+		writeFileSync(join(dirEnv!.dir, "settings.json"), "{not json");
+		expect(readKitConfig()).toEqual(DEFAULT_METRICS_CONFIG);
+	});
+
+	test("the legacy extensions/pi-metrics/config.json file is no longer read", () => {
+		// the old channel looked the file up under the agent dir — put it there for a real probe
+		dirEnv = useAgentDir({});
+		try {
+			mkdirSync(join(dirEnv.dir, "extensions", "pi-metrics"), { recursive: true });
+			writeFileSync(
+				join(dirEnv.dir, "extensions", "pi-metrics", "config.json"),
+				JSON.stringify({ enabled: false }),
+				"utf8",
+			);
+			expect(readKitConfig()).toEqual({ enabled: true });
+		} finally {
+			dirEnv.restore();
+			dirEnv = undefined;
+		}
 	});
 });

@@ -1,3 +1,4 @@
+import { type AgentDirEnv, useAgentDir, writePiKitSection } from "pi-kit-config/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DECISION_ENTRY_TYPE } from "../src/constants.ts";
 import { createMockRuntime } from "./helpers/mockPi.js";
@@ -9,7 +10,17 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.useRealTimers();
+	dirEnv?.restore();
+	dirEnv = undefined;
 });
+
+let dirEnv: AgentDirEnv | undefined;
+
+/** A fresh global-settings channel for the current test (piKit.watchdog can be written to it). */
+function useWatchdogAgentDir(): AgentDirEnv {
+	dirEnv ??= useAgentDir({});
+	return dirEnv;
+}
 
 const cards = (rt: { entries: { customType: string; data: any }[] }) =>
 	rt.entries.filter((e) => e.customType === DECISION_ENTRY_TYPE).map((e) => e.data as any);
@@ -43,7 +54,7 @@ it("default policy (no piKit section): a work run killed by a provider error is 
 
 it("piKit.watchdog.onError=stop: the error settles terminal — no nudge, no continuation", async () => {
 	const rt = await setup();
-	rt.setSettings({ piKit: { watchdog: { onError: "stop" } } });
+	writePiKitSection(useWatchdogAgentDir(), "watchdog", { onError: "stop" });
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=stop test", rt.ctx);
 	await rt.emit("session_start", { reason: "startup" });
 
@@ -57,7 +68,7 @@ it("piKit.watchdog.onError=stop: the error settles terminal — no nudge, no con
 
 it("onError=stop with an open check: recovery exhaustion closes the window as failed, never as a continuation", async () => {
 	const rt = await setup();
-	rt.setSettings({ piKit: { watchdog: { onError: "stop" } } });
+	writePiKitSection(useWatchdogAgentDir(), "watchdog", { onError: "stop" });
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=stop test", rt.ctx);
 	await rt.emit("session_start", { reason: "startup" });
 	await rt.settleAfterRun(); // run + countdown → check 1
@@ -107,7 +118,7 @@ const errorRun2 = { ...errorRun, errorMessage: "boom again: connection reset" };
 
 it("an unusable piKit.watchdog.onError value warns and falls back to nudge", async () => {
 	const rt = await setup();
-	rt.setSettings({ piKit: { watchdog: { onError: "retry" } } });
+	writePiKitSection(useWatchdogAgentDir(), "watchdog", { onError: "retry" });
 	await rt.commands.get("watchdog").handler("timeout=1 max=3 message=fallback test", rt.ctx);
 	await rt.emit("session_start", { reason: "startup" });
 	expect(rt.notifications.some((n) => n.msg.includes('not "nudge" or "stop"'))).toBe(true);

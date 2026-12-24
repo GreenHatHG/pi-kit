@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { agentDir } from "pi-kit-config";
+import { useAgentDir } from "pi-kit-config/testing";
 import {
 	DEFAULT_MAXCALL,
 	DEFAULT_MAXREP,
@@ -9,16 +13,28 @@ import {
 	toolLoopText,
 } from "../src/config";
 
-const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+let restoreAgentDir: (() => void) | undefined;
+
+afterEach(() => {
+	restoreAgentDir?.();
+	restoreAgentDir = undefined;
+});
+
+/** Point the global-settings channel at a temp settings.json with this piKit.runlimit section. */
+function useRunlimit(runlimit: unknown): void {
+	restoreAgentDir = useAgentDir({ runlimit }).restore;
+}
 
 describe("readKitConfig", () => {
 	it("missing section gives defaults", () => {
-		expect(readKitConfig(kitPi(undefined))).toEqual({
+		useRunlimit(undefined);
+		expect(readKitConfig()).toEqual({
 			maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
 			maxrep: DEFAULT_MAXREP,
 			maxcall: DEFAULT_MAXCALL,
 		});
-		expect(readKitConfig(kitPi({}))).toEqual({
+		useRunlimit({});
+		expect(readKitConfig()).toEqual({
 			maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
 			maxrep: DEFAULT_MAXREP,
 			maxcall: DEFAULT_MAXCALL,
@@ -26,37 +42,36 @@ describe("readKitConfig", () => {
 	});
 
 	it("valid fields override defaults; 0 keeps the disable value", () => {
-		const c = readKitConfig(kitPi({ runlimit: { maxrunMinutes: 15, maxrep: 0, maxcall: 2 } }));
+		useRunlimit({ maxrunMinutes: 15, maxrep: 0, maxcall: 2 });
+		const c = readKitConfig();
 		expect(c.maxrunMinutes).toBe(15);
 		expect(c.maxrep).toBe(0);
 		expect(c.maxcall).toBe(2);
 	});
 
 	it("message passes through when set", () => {
-		const c = readKitConfig(kitPi({ runlimit: { message: "focus on the diff" } }));
+		useRunlimit({ message: "focus on the diff" });
+		const c = readKitConfig();
 		expect(c.message).toBe("focus on the diff");
 	});
 
 	it("wrong-typed or negative fields fall back per field, never throw", () => {
-		const c = readKitConfig(kitPi({ runlimit: { maxrunMinutes: "30", maxrep: -5, maxcall: 1.9 } }));
+		useRunlimit({ maxrunMinutes: "30", maxrep: -5, maxcall: 1.9 });
+		const c = readKitConfig();
 		expect(c.maxrunMinutes).toBe(DEFAULT_MAXRUN_MINUTES);
 		expect(c.maxrep).toBe(DEFAULT_MAXREP);
 		expect(c.maxcall).toBe(1); // valid positive number: floored
 	});
 
-	it("malformed piKit shapes fall back to defaults", () => {
-		expect(readKitConfig(kitPi({ runlimit: "x" }))).toEqual({
+	it("malformed section or file falls back to defaults", () => {
+		useRunlimit("x");
+		expect(readKitConfig()).toEqual({
 			maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
 			maxrep: DEFAULT_MAXREP,
 			maxcall: DEFAULT_MAXCALL,
 		});
-		expect(
-			readKitConfig({
-				getSettings: () => {
-					throw new Error("boom");
-				},
-			}),
-		).toEqual({
+		writeFileSync(join(agentDir(), "settings.json"), "{not json");
+		expect(readKitConfig()).toEqual({
 			maxrunMinutes: DEFAULT_MAXRUN_MINUTES,
 			maxrep: DEFAULT_MAXREP,
 			maxcall: DEFAULT_MAXCALL,

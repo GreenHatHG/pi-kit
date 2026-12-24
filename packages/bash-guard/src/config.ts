@@ -55,8 +55,8 @@ export const DEFAULT_CONFIG: GuardConfig = {
  * read at factory/session_start. Replaces the PI_BASH_GUARD_* env vars; per-field coercion
  * falls back to defaults, so a broken key can only weaken a knob back to its default.
  */
-export function readKitConfig(pi: { getSettings(): unknown }): GuardConfig {
-	const section = piKitSection(pi, "bashguard");
+export function readKitConfig(): GuardConfig {
+	const section = piKitSection("bashguard");
 	const cfg: GuardConfig = { ...DEFAULT_CONFIG };
 	cfg.enabled = kitBool(section, "enabled", cfg.enabled);
 	cfg.scanBlock = kitBool(section, "scanBlock", cfg.scanBlock);

@@ -1,38 +1,40 @@
-import { describe, expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import {
+	agentDir,
 	kitBool,
 	kitInt,
 	kitString,
 	kitStringArray,
 	piKitSection,
 } from "../src/index";
+import { useAgentDir } from "../src/testing";
 
-const pi = (settings: unknown) => ({ getSettings: () => settings });
+let restore: (() => void) | undefined;
+
+afterEach(() => {
+	restore?.();
+	restore = undefined;
+});
 
 describe("piKitSection", () => {
-	it("returns the plugin subsection", () => {
-		expect(
-			piKitSection(pi({ piKit: { runlimit: { maxrep: 3 } } }), "runlimit"),
-		).toEqual({ maxrep: 3 });
+	it("returns the plugin subsection of the GLOBAL settings.json", () => {
+		restore = useAgentDir({ runlimit: { maxrep: 3 }, other: { x: 1 } }).restore;
+		expect(piKitSection("runlimit")).toEqual({ maxrep: 3 });
 	});
-	it("returns undefined for a missing section, malformed shapes, or a throwing getSettings", () => {
-		expect(piKitSection(pi({}), "runlimit")).toBeUndefined();
-		expect(piKitSection(pi({ piKit: {} }), "runlimit")).toBeUndefined();
-		expect(
-			piKitSection(pi({ piKit: { runlimit: "x" } }), "runlimit"),
-		).toBeUndefined();
-		expect(piKitSection(pi({ piKit: [] }), "runlimit")).toBeUndefined();
-		expect(piKitSection(pi(undefined), "runlimit")).toBeUndefined();
-		expect(
-			piKitSection(
-				{
-					getSettings: () => {
-						throw new Error("boom");
-					},
-				},
-				"runlimit",
-			),
-		).toBeUndefined();
+
+	it("returns undefined for a missing section, malformed shapes, or a missing file", () => {
+		restore = useAgentDir({}).restore;
+		expect(piKitSection("runlimit")).toBeUndefined();
+		writeFileSync(join(agentDir(), "settings.json"), JSON.stringify({ piKit: { runlimit: "x" } }));
+		expect(piKitSection("runlimit")).toBeUndefined();
+		writeFileSync(join(agentDir(), "settings.json"), JSON.stringify({ piKit: [] }));
+		expect(piKitSection("runlimit")).toBeUndefined();
+		writeFileSync(join(agentDir(), "settings.json"), "not json");
+		expect(piKitSection("runlimit")).toBeUndefined();
+		writeFileSync(join(agentDir(), "settings.json"), "\uFEFF{\"piKit\":{\"runlimit\":{\"a\":1}}}");
+		expect(piKitSection("runlimit")).toEqual({ a: 1 });
 	});
 });
 

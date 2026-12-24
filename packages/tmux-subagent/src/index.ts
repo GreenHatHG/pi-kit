@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { loadKitConfig, resolveAdvisor, resolveAdvisorModel } from "./core/config";
+import { resolveAdvisor, resolveAdvisorModel } from "./core/config";
 import { setupFlightRecorder } from "./core/flight-recorder";
 import { registerPaneFlags, resolveProcessRole } from "./core/pane";
 import { launchSub } from "./launch/launch";
@@ -50,7 +50,6 @@ export default async function (pi: ExtensionAPI) {
 
 	registerSubagentEntryRenderers(pi);
 
-	loadKitConfig(pi);
 	const advisor = resolveAdvisor();
 	const advisorSession: SessionAdvisor = { enabled: advisor.enabled, model: advisor.model };
 	// guard first: it updates state from ctx.model on session_start, so the notices below see the end state

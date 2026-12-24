@@ -176,7 +176,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		currentCtx = ctx;
 		// Durable limits come from the shared piKit.runlimit settings section; per-field fallback
 		// means a broken key weakens a limit to its default instead of disabling the guard.
-		cfg = readKitConfig(pi);
+		cfg = readKitConfig();
 		resetExchange();
 		lastTickAt = Date.now();
 		if (tick) clearInterval(tick);

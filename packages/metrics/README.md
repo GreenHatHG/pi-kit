@@ -32,10 +32,8 @@ Shared `piKit` section in settings.json:
 { "piKit": { "metrics": { "enabled": false } } }
 ```
 
-The legacy `~/.pi/agent/extensions/pi-metrics/config.json` still works when `piKit.metrics` is
-absent — the session shows a deprecation notice telling you to move the key; a malformed legacy
-file warns and metrics stay enabled. Once the `piKit.metrics` subsection exists, the file is
-ignored.
+The legacy `~/.pi/agent/extensions/pi-metrics/config.json` file is no longer read — move its
+`enabled` key to `piKit.metrics` in the global settings.json.
 
 ## Checks
 

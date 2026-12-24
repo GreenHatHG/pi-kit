@@ -1,21 +1,36 @@
-import { describe, expect, test } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+import { agentDir } from "pi-kit-config";
+import { useAgentDir } from "pi-kit-config/testing";
 import { buildAuditPrompt, sessionDirForCwd, sessionsDir } from "../src/audit";
 import { DEFAULT_CONFIG, parseCommandArgs, readKitConfig, readPersistedConfig } from "../src/config";
 
-const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+let restore: (() => void) | undefined;
+
+afterEach(() => {
+	restore?.();
+	restore = undefined;
+});
+
+/** Point the global-settings channel at a temp settings.json with this piKit.bashguard section. */
+function useBashguardConfig(bashguard: unknown): void {
+	restore = useAgentDir({ bashguard }).restore;
+}
 
 describe("readKitConfig", () => {
 	test("Defaults", () => {
-		expect(readKitConfig(kitPi(undefined))).toEqual(DEFAULT_CONFIG);
-		expect(readKitConfig(kitPi({}))).toEqual(DEFAULT_CONFIG);
+		useBashguardConfig(undefined);
+		expect(readKitConfig()).toEqual(DEFAULT_CONFIG);
+		useBashguardConfig({});
+		expect(readKitConfig()).toEqual(DEFAULT_CONFIG);
 		expect(DEFAULT_CONFIG.maxBytes).toBe(8192);
 		expect(DEFAULT_CONFIG.payloadMaxBytes).toBe(30 * 1024);
 	});
 
 	test("Valid overrides apply, invalid ones are ignored", () => {
-		const cfg = readKitConfig(
-			kitPi({ bashguard: { maxBytes: 16384, payloadMaxBytes: 40960, previewHead: -3, previewTail: "abc" } }),
-		);
+		useBashguardConfig({ maxBytes: 16384, payloadMaxBytes: 40960, previewHead: -3, previewTail: "abc" });
+		const cfg = readKitConfig();
 		expect(cfg.maxBytes).toBe(16384);
 		expect(cfg.payloadMaxBytes).toBe(40960);
 		expect(cfg.previewHead).toBe(DEFAULT_CONFIG.previewHead);
@@ -23,35 +38,38 @@ describe("readKitConfig", () => {
 	});
 
 	test("enabled: false turns it off", () => {
-		expect(readKitConfig(kitPi({ bashguard: { enabled: false } })).enabled).toBe(false);
-		expect(readKitConfig(kitPi({ bashguard: { enabled: true } })).enabled).toBe(true);
+		useBashguardConfig({ enabled: false });
+		expect(readKitConfig().enabled).toBe(false);
+		useBashguardConfig({ enabled: true });
+		expect(readKitConfig().enabled).toBe(true);
 	});
 
 	test("0 means no byte limit", () => {
-		const cfg = readKitConfig(kitPi({ bashguard: { maxBytes: 0 } }));
-		expect(cfg.maxBytes).toBe(0);
-		expect(readKitConfig(kitPi({ bashguard: { payloadMaxBytes: 0 } })).payloadMaxBytes).toBe(0);
+		useBashguardConfig({ maxBytes: 0 });
+		expect(readKitConfig().maxBytes).toBe(0);
+		useBashguardConfig({ payloadMaxBytes: 0 });
+		expect(readKitConfig().payloadMaxBytes).toBe(0);
 	});
 
 	test("errorTail seeds the failing-command tail (the documented key, not the internal field name)", () => {
-		expect(readKitConfig(kitPi({ bashguard: { errorTail: 5 } })).errorPreviewTail).toBe(5);
-		expect(readKitConfig(kitPi({ bashguard: {} })).errorPreviewTail).toBe(DEFAULT_CONFIG.errorPreviewTail);
+		useBashguardConfig({ errorTail: 5 });
+		expect(readKitConfig().errorPreviewTail).toBe(5);
+		useBashguardConfig({});
+		expect(readKitConfig().errorPreviewTail).toBe(DEFAULT_CONFIG.errorPreviewTail);
 	});
 
 	test("hint: false seeds hint off", () => {
-		expect(readKitConfig(kitPi({ bashguard: { hint: false } })).hint).toBe(false);
-		expect(readKitConfig(kitPi({ bashguard: { hint: true } })).hint).toBe(true);
+		useBashguardConfig({ hint: false });
+		expect(readKitConfig().hint).toBe(false);
+		useBashguardConfig({ hint: true });
+		expect(readKitConfig().hint).toBe(true);
 	});
 
-	test("malformed section falls back to defaults", () => {
-		expect(readKitConfig(kitPi({ bashguard: "x" }))).toEqual(DEFAULT_CONFIG);
-		expect(
-			readKitConfig({
-				getSettings: () => {
-					throw new Error("boom");
-				},
-			}),
-		).toEqual(DEFAULT_CONFIG);
+	test("malformed section or file falls back to defaults", () => {
+		useBashguardConfig("x");
+		expect(readKitConfig()).toEqual(DEFAULT_CONFIG);
+		writeFileSync(join(agentDir(), "settings.json"), "{not json");
+		expect(readKitConfig()).toEqual(DEFAULT_CONFIG);
 	});
 });
 
@@ -128,9 +146,12 @@ describe("parseCommandArgs", () => {
 	});
 
 	test("piKit.bashguard.hint seeds the hint flag", () => {
-		expect(readKitConfig(kitPi({ bashguard: { hint: false } })).hint).toBe(false);
-		expect(readKitConfig(kitPi({ bashguard: { hint: true } })).hint).toBe(true);
-		expect(readKitConfig(kitPi({})).hint).toBe(true);
+		useBashguardConfig({ hint: false });
+		expect(readKitConfig().hint).toBe(false);
+		useBashguardConfig({ hint: true });
+		expect(readKitConfig().hint).toBe(true);
+		useBashguardConfig({});
+		expect(readKitConfig().hint).toBe(true);
 	});
 
 	test("Unknown args error", () => {

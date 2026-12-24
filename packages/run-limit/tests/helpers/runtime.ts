@@ -1,13 +1,17 @@
 import { vi } from "vitest";
+import { useAgentDir } from "pi-kit-config/testing";
 import { createMockRuntime, type MockRuntime } from "./mockPi";
 
 export let rt: MockRuntime;
+let restoreAgentDir: (() => void) | undefined;
 
 /** Fake timers MUST be active before setup(): session_start arms the 1s tick interval. */
 export async function setup(kit: { runlimit?: Record<string, unknown> } = {}) {
 	vi.useFakeTimers();
+	restoreAgentDir?.();
+	restoreAgentDir = undefined;
 	rt = createMockRuntime();
-	if (Object.keys(kit).length > 0) rt.setSettings({ piKit: kit });
+	if (Object.keys(kit).length > 0) restoreAgentDir = useAgentDir(kit).restore;
 	const m = await import("../../src/index.ts");
 	m.default(rt.pi);
 	await rt.emit("session_start", { reason: "startup" });
@@ -16,6 +20,8 @@ export async function setup(kit: { runlimit?: Record<string, unknown> } = {}) {
 
 export function teardown() {
 	vi.useRealTimers();
+	restoreAgentDir?.();
+	restoreAgentDir = undefined;
 }
 
 /** A stream delta event at the current (fake) clock. */

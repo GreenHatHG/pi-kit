@@ -1,39 +1,45 @@
-// Shared runtime reader for the pi-kit settings section (settings.json `piKit` key,
-// global ~/.pi/agent/settings.json + project .pi/settings.json merged by the host).
-// Each plugin reads only its own subsection: `piKitSection(pi, "runlimit")` for
-// piKit.runlimit. A subsection set for a plugin that is not installed is simply
-// never read. Reads never throw: a missing/broken settings graph yields undefined,
-// and scalar coercion falls back per field, so a broken key degrades to the default
-// instead of disabling the plugin.
+// Shared runtime reader for the pi-kit settings section. The ONLY config channel is the
+// piKit.<plugin> subsection of the GLOBAL settings.json (~/.pi/agent/settings.json, or
+// PI_CODING_AGENT_DIR), read from disk on every call. Project-level piKit overrides are
+// deliberately not supported: pi's ExtensionAPI only exposes global+project merged settings,
+// pi.getSettings() throws while extension factories run, and the in-app config panels persist
+// to the global file — so the global file is the single source reads and writes both use.
+// Reads never throw: a missing/broken settings file yields undefined, and scalar coercion
+// falls back per field, so a broken key degrades to the default instead of disabling the plugin.
+
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 export type KitSection = Record<string, unknown>;
+
+/** The pi config dir (settings.json lives here). Tests point PI_CODING_AGENT_DIR at a temp dir. */
+export function agentDir(): string {
+	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The `<plugin>` subsection of `piKit`; undefined when settings are unavailable or the shape is wrong. */
-export function piKitSection(
-	pi: { getSettings(): unknown },
-	plugin: string,
-): KitSection | undefined {
+/** The `<plugin>` subsection of piKit in the GLOBAL settings.json; undefined when missing/broken. */
+export function piKitSection(plugin: string): KitSection | undefined {
+	let raw: string;
 	try {
-		const kit = (pi.getSettings() as { piKit?: unknown } | undefined)?.piKit;
+		raw = readFileSync(join(agentDir(), "settings.json"), "utf8");
+	} catch {
+		return undefined;
+	}
+	try {
+		const settings: unknown = JSON.parse(raw.replace(/^\uFEFF/, ""));
+		if (!isRecord(settings)) return undefined;
+		const kit = settings.piKit;
 		if (!isRecord(kit)) return undefined;
 		const section = kit[plugin];
 		return isRecord(section) ? section : undefined;
 	} catch {
 		return undefined;
 	}
-}
-
-export function kitBool(
-	section: KitSection | undefined,
-	key: string,
-	fallback: boolean,
-): boolean {
-	const value = section?.[key];
-	return typeof value === "boolean" ? value : fallback;
 }
 
 /** Whole numbers only; anything else (or below `min`) falls back. 0 is a valid value where allowed. */
@@ -47,6 +53,15 @@ export function kitInt(
 	if (typeof value !== "number" || !Number.isFinite(value) || value < min)
 		return fallback;
 	return Math.floor(value);
+}
+
+export function kitBool(
+	section: KitSection | undefined,
+	key: string,
+	fallback: boolean,
+): boolean {
+	const value = section?.[key];
+	return typeof value === "boolean" ? value : fallback;
 }
 
 export function kitString(

@@ -23,8 +23,8 @@ export interface RunLimitConfig {
  * read at session_start. Replaces the PI_RUN_LIMIT env string; per-field coercion falls back
  * to defaults, so a broken key can only weaken a limit back to its default, never disable the guard.
  */
-export function readKitConfig(pi: { getSettings(): unknown }): RunLimitConfig {
-	const section = piKitSection(pi, "runlimit");
+export function readKitConfig(): RunLimitConfig {
+	const section = piKitSection("runlimit");
 	const config: RunLimitConfig = {
 		maxrunMinutes: kitInt(section, "maxrunMinutes", DEFAULT_MAXRUN_MINUTES),
 		maxrep: kitInt(section, "maxrep", DEFAULT_MAXREP),

@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { loadKitConfig, resolveDeliverableWriteChunkMaxChars } from "../src/core/config";
+import { resolveDeliverableWriteChunkMaxChars } from "../src/core/config";
+import { useAgentDir } from "./helpers/agent-dir";
 import { DEFAULT_CHUNK_CHARS, PANE_FLAGS, paneFlags } from "../src/core/pane";
 import { chunkChars, pathIsAllowed, payloadChars, setupWriteFence } from "../src/session/write-fence";
 import { useArgv } from "./helpers/argv";
@@ -22,8 +23,11 @@ beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "wfence-"));
 });
 
+let restoreAgentDir: (() => void) | undefined;
+
 afterEach(() => {
-	loadKitConfig(undefined);
+	restoreAgentDir?.();
+	restoreAgentDir = undefined;
 	restoreArgv?.();
 	restoreArgv = undefined;
 	rmSync(dir, { recursive: true, force: true });
@@ -39,13 +43,9 @@ function usePane(opts: { artifact?: string; cap?: string } = {}): void {
 }
 
 function useOperatorCap(value: string | undefined): void {
-	loadKitConfig({
-		getSettings: () => ({
-			piKit: {
-				tmuxsubagent: value === undefined ? {} : { deliverableWriteChunkMaxChars: Number(value) },
-			},
-		}),
-	});
+	restoreAgentDir = useAgentDir(
+		value === undefined ? {} : { deliverableWriteChunkMaxChars: Number(value) },
+	).restore;
 }
 
 const paths = {

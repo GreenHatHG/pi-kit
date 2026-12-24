@@ -30,6 +30,7 @@
 		]
 	},
 	"dependencies": {
+		"pi-kit-config": "workspace:*",
 		"pi-kit-contracts": "workspace:*"
 	},
 	"peerDependencies": {

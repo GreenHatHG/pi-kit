@@ -261,7 +261,8 @@ Config is saved into the session with `pi.appendEntry` and replayed on resume. N
 persists with the session: if you later remove the file carrying the same rules (e.g. a global
 `APPEND_SYSTEM.md`), restore injection with `/bash-guard hint on`.
 
-Settings.json `piKit.bashguard` acts as the **new-session seed values** (a saved session config wins):
+Settings.json `piKit.bashguard` (global `~/.pi/agent/settings.json` only; project-level `piKit`
+overrides are not read) acts as the **new-session seed values** (a saved session config wins):
 
 ```json
 {

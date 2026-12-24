@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { type KitSection, piKitSection } from "pi-kit-config";
+import { agentDir, piKitSection } from "pi-kit-config";
 import { DEFAULT_MAX_ROUNDS } from "../launch/verdict";
+
+export { agentDir };
 
 export const DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS = 4000;
 
@@ -10,29 +11,16 @@ export const DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS = 4000;
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
 
-export function agentDir(): string {
-	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-}
-
 // ── Shared piKit config ───────────────────────────────────────────────────────────────────────
-// piKit.tmuxsubagent in settings.json is the single config store. The getter is kept live (not a
-// factory-time snapshot) so a /advisor model change applies next call and /verification applies
-// immediately; only the advisor tool's registration is fixed at pi start.
-let settingsSource: { getSettings(): unknown } | undefined;
+// piKit.tmuxsubagent in the GLOBAL settings.json is the only config channel, read from disk on
+// every resolve (shared reader: pi-kit-config). Reads stay live: a /advisor panel change applies
+// next call and /verification applies immediately; only the advisor tool's registration is fixed
+// at pi start — which is exactly why the channel is the file and not pi.getSettings(): that
+// throws while extension factories run.
 
-/** Factory-time: remember where settings come from; every resolve re-reads through it. */
-export function loadKitConfig(pi: { getSettings(): unknown } | undefined): void {
-	settingsSource = pi;
-}
-
-/** The live piKit.tmuxsubagent section; undefined when settings are unavailable (fall back to defaults). */
-function kitSection(): KitSection | undefined {
-	if (!settingsSource) return undefined;
-	try {
-		return piKitSection(settingsSource, "tmuxsubagent");
-	} catch {
-		return undefined;
-	}
+/** The piKit.tmuxsubagent section; undefined when settings are unavailable (fall back to defaults). */
+function kitSection() {
+	return piKitSection("tmuxsubagent");
 }
 
 function kitRaw(key: string): unknown {
@@ -62,9 +50,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Patch piKit.tmuxsubagent in the GLOBAL settings.json (the panel's persist path; project settings
- * still win at read time, so a project-level override silently beats a panel change — accepted).
- * Read-modify-write: keys outside piKit.tmuxsubagent must survive.
+ * Patch piKit.tmuxsubagent in the GLOBAL settings.json (the panel's persist path — and the only
+ * read channel). Read-modify-write: keys outside piKit.tmuxsubagent must survive.
  */
 function writeKitTmuxSubagent(patch: Record<string, unknown>): void {
 	const path = join(agentDir(), "settings.json");

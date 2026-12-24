@@ -1,13 +1,20 @@
+import { useAgentDir } from "pi-kit-config/testing";
 import { vi } from "vitest";
 import { createMockRuntime, type MockRuntime } from "./mockPi.js";
+
+let lastAgentDir: (() => void) | undefined;
 
 /**
  * Shared setup for every test: fresh modules, fresh plugin instance, fake timers.
  * vi.resetModules() gives each import("../index.ts") a clean module, like loading the plugin in a new process.
+ * Each test also gets a fresh global-settings channel (temp settings.json), so the developer's real
+ * ~/.pi/agent/settings.json can never change test outcomes.
  */
 export async function setup(): Promise<MockRuntime> {
 	vi.useFakeTimers();
 	vi.resetModules();
+	lastAgentDir?.();
+	lastAgentDir = useAgentDir({}).restore;
 	const rt = createMockRuntime();
 	await rt.newPlugin();
 	return rt;

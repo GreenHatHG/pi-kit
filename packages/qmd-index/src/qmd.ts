@@ -12,8 +12,8 @@ export function qmdCommand(kitCommand?: string[]): string[] {
 }
 
 /** piKit.qmdindex.command -> argv override; undefined when absent or malformed. */
-export function kitCommand(pi: { getSettings(): unknown }): string[] | undefined {
-	const section = piKitSection(pi, "qmdindex");
+export function kitCommand(): string[] | undefined {
+	const section = piKitSection("qmdindex");
 	const command = section?.command;
 	return Array.isArray(command) && command.length > 0 && command.every((c) => typeof c === "string")
 		? (command as string[])

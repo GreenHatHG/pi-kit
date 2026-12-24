@@ -7,34 +7,16 @@
  * config writing, neuralwatt energy billing, and the i18n dependency (strings are hardcoded).
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { configPath, readKitConfig } from "./config.ts";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { readKitConfig } from "./config.ts";
 import { createStampFormatter } from "./format-utils.ts";
-import { installNoticeRenderer, notifyWithSource } from "./notice.ts";
+import { installNoticeRenderer } from "./notice.ts";
 import tpsExtension from "./tps.ts";
 import turnElapsed, { createElapsedTracker } from "./turn-elapsed.ts";
 
 export default function piMetrics(pi: ExtensionAPI): void {
 	installNoticeRenderer(pi);
-	const metrics = readKitConfig(pi);
-	const config = metrics.config;
-	if (metrics.legacyError !== undefined) {
-		pi.on("session_start", (_event, ctx: ExtensionContext) => {
-			notifyWithSource({
-				ctx,
-				level: "warning",
-				message: `Failed to read metrics configuration: ${configPath()} (${metrics.legacyError?.message ?? String(metrics.legacyError)}). Metrics remain enabled.`,
-			});
-		});
-	} else if (metrics.legacyFileUsed) {
-		pi.on("session_start", (_event, ctx: ExtensionContext) => {
-			notifyWithSource({
-				ctx,
-				level: "warning",
-				message: "metrics: extensions/pi-metrics/config.json is legacy — move its keys to settings.json piKit.metrics",
-			});
-		});
-	}
+	const config = readKitConfig();
 	if (!config.enabled) return;
 
 	// Both modules share one run clock: the spinner duration and the summary line cover the same run.

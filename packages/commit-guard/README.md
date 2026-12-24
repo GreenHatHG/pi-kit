@@ -31,8 +31,8 @@ Or add to `~/.pi/agent/settings.json`:
 
 ## Configure
 
-Shared `piKit` section in settings.json (global `~/.pi/agent/settings.json` or project
-`.pi/settings.json`; the project overrides matching keys). Missing section = defaults:
+Shared `piKit` section in the global `~/.pi/agent/settings.json` only (project-level
+`piKit` overrides are not read). Missing section = defaults:
 
 ```json
 {
@@ -48,9 +48,8 @@ Shared `piKit` section in settings.json (global `~/.pi/agent/settings.json` or p
 }
 ```
 
-The legacy per-project `.pi/commit-guard.json` still works when `piKit.commitguard` is absent —
-the session shows a deprecation notice telling you to move the keys. Once the `piKit` subsection
-exists, the file is ignored.
+The legacy per-project `.pi/commit-guard.json` file is no longer read — move its keys to
+`piKit.commitguard` in the global settings.json.
 
 | Field        | Default                                       | Meaning                                                        |
 | ------------ | --------------------------------------------- | -------------------------------------------------------------- |

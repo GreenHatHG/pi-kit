@@ -1,25 +1,32 @@
 import { afterEach, expect, test } from "vitest";
+import { type AgentDirEnv, useAgentDir, writePiKitSection } from "pi-kit-config/testing";
 import { kitCommand, qmdCommand, runQmd } from "../src/qmd";
 
 const saved = { ...process.env };
+let dirEnv: AgentDirEnv | undefined;
 
 afterEach(() => {
 	process.env = { ...saved };
+	dirEnv?.restore();
+	dirEnv = undefined;
 });
 
-const kitPi = (piKit: unknown) => ({ getSettings: () => ({ piKit }) });
+/** Point the global-settings channel at a temp settings.json with this piKit.qmdindex section. */
+function useQmdConfig(qmdindex: unknown): void {
+	dirEnv = useAgentDir({ qmdindex });
+}
 
 test("piKit.qmdindex.command wins as an argv array; malformed falls back", () => {
-	expect(kitCommand(kitPi({ qmdindex: { command: ["enclave", "unboxexec", "--", "qmd"] } }))).toEqual([
-		"enclave",
-		"unboxexec",
-		"--",
-		"qmd",
-	]);
-	expect(kitCommand(kitPi({ qmdindex: { command: "enclave unboxexec" } }))).toBeUndefined();
-	expect(kitCommand(kitPi({ qmdindex: { command: [] } }))).toBeUndefined();
-	expect(kitCommand(kitPi({}))).toBeUndefined();
-	expect(qmdCommand(kitCommand(kitPi({ qmdindex: { command: ["x"] } })))).toEqual(["x"]);
+	useQmdConfig({ command: ["enclave", "unboxexec", "--", "qmd"] });
+	expect(kitCommand()).toEqual(["enclave", "unboxexec", "--", "qmd"]);
+	writePiKitSection(dirEnv!, "qmdindex", { command: "enclave unboxexec" });
+	expect(kitCommand()).toBeUndefined();
+	writePiKitSection(dirEnv!, "qmdindex", { command: [] });
+	expect(kitCommand()).toBeUndefined();
+	writePiKitSection(dirEnv!, "qmdindex", {});
+	expect(kitCommand()).toBeUndefined();
+	writePiKitSection(dirEnv!, "qmdindex", { command: ["x"] });
+	expect(qmdCommand(kitCommand())).toEqual(["x"]);
 });
 
 test("sandbox default goes through the unboxexec hop", () => {

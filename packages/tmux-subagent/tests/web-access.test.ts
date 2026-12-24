@@ -5,39 +5,40 @@
  * launched outside ~/Projects/pi-kit.
  */
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadKitConfig } from "../src/core/config";
 import { resolveWebAccessDir } from "../src/core/web-access";
 
 const RELATIVE_ENTRY = "../../Projects/pi-web-access/index.ts";
 let agentDirPath: string;
 let prevCwd: string;
+let prevAgentDir: string | undefined;
 
 beforeAll(() => {
 	agentDirPath = mkdtempSync(join(tmpdir(), "pi-sub-wa-"));
 	prevCwd = process.cwd();
+	prevAgentDir = process.env.PI_CODING_AGENT_DIR;
 	// A cwd with no layout coincidence with home: the old cwd-relative check fails here.
 	process.chdir(tmpdir());
+	process.env.PI_CODING_AGENT_DIR = agentDirPath;
 });
 
 afterAll(() => {
 	process.chdir(prevCwd);
-	loadKitConfig(undefined);
+	if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+	else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
 });
 
 function loadWithEntry(entry: string | undefined): void {
-	loadKitConfig({
-		getSettings: () => ({
-			piKit: { tmuxsubagent: { ...(entry ? { webAccessEntry: entry } : {}) } },
-		}),
-	});
+	writeFileSync(
+		join(agentDirPath, "settings.json"),
+		JSON.stringify({ piKit: { tmuxsubagent: { ...(entry ? { webAccessEntry: entry } : {}) } } }),
+	);
 }
 
 describe("resolveWebAccessDir", () => {
 	test("a relative webAccessEntry resolves against the agent dir, independent of cwd", () => {
-		process.env.PI_CODING_AGENT_DIR = agentDirPath;
 		loadWithEntry(RELATIVE_ENTRY);
 		expect(resolveWebAccessDir()).toBe(resolve(agentDirPath, RELATIVE_ENTRY, ".."));
 	});

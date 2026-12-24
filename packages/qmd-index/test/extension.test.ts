@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, expect, test } from "vitest";
+import { type AgentDirEnv, useAgentDir, writePiKitSection } from "pi-kit-config/testing";
 import qmdIndex from "../src/index";
 import { acquireLock, releaseLock } from "../src/lock";
 
@@ -22,12 +23,13 @@ interface FakePi {
 	ui: UiCalls;
 }
 
-let kitQmdCommand: string[] | undefined;
+let dirEnv: AgentDirEnv | undefined;
 
 function createFakePi(): FakePi {
 	const fake: FakePi = { handlers: new Map(), entries: [], ui: { status: [], notify: [] } };
+	// beforeEach already pointed the global-settings channel at the fake-qmd command override
 	const pi = {
-		getSettings: () => (kitQmdCommand ? { piKit: { qmdindex: { command: kitQmdCommand } } } : {}),
+		getSettings: () => ({}),
 		on(event: string, handler: (event: unknown, ctx: unknown) => unknown) {
 			fake.handlers.set(event, handler);
 		},
@@ -56,7 +58,7 @@ async function settle(fake: FakePi): Promise<void> {
 beforeEach(() => {
 	releaseLock(lockPath);
 	rmSync(logPath, { force: true });
-	kitQmdCommand = ["node", fixturePath];
+	dirEnv = useAgentDir({ qmdindex: { command: ["node", fixturePath] } });
 	process.env.FAKE_QMD_LOG = logPath;
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
 	delete process.env.FAKE_QMD_EMBED_FAIL;
@@ -64,7 +66,8 @@ beforeEach(() => {
 
 afterAll(() => {
 	releaseLock(lockPath);
-	kitQmdCommand = undefined;
+	dirEnv?.restore();
+	dirEnv = undefined;
 	delete process.env.FAKE_QMD_LOG;
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
 	delete process.env.FAKE_QMD_EMBED_FAIL;

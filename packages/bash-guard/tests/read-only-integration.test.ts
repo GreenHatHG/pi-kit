@@ -1,12 +1,20 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { useAgentDir } from "pi-kit-config/testing";
 import { createMockRuntime, type MockRuntime } from "./helpers/mockPi";
 
-async function setup(opts: { mode?: string; settings?: Record<string, unknown> } = {}): Promise<MockRuntime> {
+let restoreAgentDir: (() => void) | undefined;
+
+afterEach(() => {
+	restoreAgentDir?.();
+	restoreAgentDir = undefined;
+});
+
+async function setup(opts: { mode?: string; bashguard?: Record<string, unknown> } = {}): Promise<MockRuntime> {
 	vi.resetModules();
 	const rt = createMockRuntime();
-	// Like real pi: flags and settings exist before the extension factory runs.
+	// Like real pi: flags and the global settings.json exist before the extension factory runs.
 	if (opts.mode !== undefined) rt.setFlag("pi-kit-bash-guard-mode", opts.mode);
-	if (opts.settings) rt.setSettings(opts.settings);
+	if (opts.bashguard) restoreAgentDir = useAgentDir({ bashguard: opts.bashguard }).restore;
 	await rt.newPlugin();
 	await rt.emit("session_start", { reason: "startup" });
 	return rt;
@@ -78,8 +86,8 @@ describe("read-only fence wiring", () => {
 	});
 
 	test("the fence applies even when the output guard is switched off", async () => {
+		restoreAgentDir = useAgentDir({ bashguard: { enabled: false } }).restore;
 		const rt = await setup({ mode: "advisor" });
-		rt.setSettings({ piKit: { bashguard: { enabled: false } } });
 		await rt.emit("session_start", { reason: "startup" });
 		expect((await callBash(rt, "pnpm test"))?.block).toBe(true);
 		expect((await callBash(rt, "head -n 5 f"))?.block).toBeUndefined();

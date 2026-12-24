@@ -70,7 +70,7 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
 	});
 	/** Fence mode lives in argv, not env: a fenced session must not leak the fence into children it starts. */
 	const fenceMode = (): string | undefined => flagMode(pi.getFlag(MODE_FLAG));
-	let cfg = readKitConfig(pi);
+	let cfg = readKitConfig();
 	let hitCount = 0;
 	let exhaustHits = 0;
 	/** Fence hits: kept apart from output-guard hits, they mean different things. */
@@ -122,7 +122,7 @@ export default function bashGuardExtension(pi: ExtensionAPI): void {
 		tempStorage.nextFile = 0;
 		const branch = ctx.sessionManager?.getBranch?.() ?? [];
 		const persisted = readPersistedConfig(branch);
-		cfg = persisted ?? readKitConfig(pi);
+		cfg = persisted ?? readKitConfig();
 		for (let i = branch.length - 1; i >= 0; i--) {
 			const entry = branch[i] as { type?: string; customType?: string; data?: unknown };
 			if (entry?.type === "custom" && entry.customType === FRAMING_CUSTOM_TYPE) {
