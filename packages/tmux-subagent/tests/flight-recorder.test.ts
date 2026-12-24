@@ -34,14 +34,40 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-/** Run the victim script with --pi-kit-debug, signal it, wait for exit, return the log. */
+/**
+ * Wait until the victim's recorder is installed (log shows the marker) before signaling. A fixed
+ * sleep raced bun's cold start under full-parallel vitest load: SIGTERM arrived before the recorder
+ * ran, the default handler killed the process, and the log stayed empty. The install line is a sync
+ * appendFileSync, so its presence means the recorder is really up.
+ */
+function waitReady(log: string, child: ChildProcess): Promise<void> {
+	const deadline = Date.now() + 10_000;
+	return new Promise((resolve, reject) => {
+		const poll = setInterval(() => {
+			if (existsSync(log) && readFileSync(log, "utf8").includes("recorder installed")) {
+				clearInterval(poll);
+				resolve();
+			} else if (child.exitCode !== null || child.signalCode !== null) {
+				clearInterval(poll);
+				reject(new Error("victim exited before installing the recorder"));
+			} else if (Date.now() > deadline) {
+				clearInterval(poll);
+				reject(new Error("recorder never became ready within 10s"));
+			}
+		}, 25);
+	});
+}
+
+/** Run the victim script with --pi-kit-debug, signal it once ready, wait for exit, return the log. */
 function runAndSignal(log: string, signal: NodeJS.Signals, extraArgs: string[] = []): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const child: ChildProcess = spawn("bun", [script, "--pi-kit-debug", log, ...extraArgs], {
 			env: process.env,
 			stdio: "ignore",
 		});
-		setTimeout(() => child.kill(signal), 500);
+		waitReady(log, child)
+			.then(() => child.kill(signal))
+			.catch(reject);
 		const deadline = Date.now() + 15000;
 		const poll = setInterval(() => {
 			if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline) {
@@ -84,7 +110,9 @@ setInterval(() => {}, 10_000);
 				env: process.env,
 				stdio: "ignore",
 			});
-			setTimeout(() => child.kill("SIGTERM"), 500);
+			waitReady(log, child)
+				.then(() => child.kill("SIGTERM"))
+				.catch(reject);
 			const deadline = Date.now() + 15000;
 			const poll = setInterval(() => {
 				if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline) {
