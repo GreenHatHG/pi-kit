@@ -10,7 +10,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isWatchdogAvailable } from "../completion/profile";
 import { resolveAdvisorMaxRounds } from "../core/config";
 import { PANE_FLAGS } from "../core/pane";
 import { kebab, resolvePaths, type SubagentPaths, shortId } from "../core/paths";
@@ -75,12 +74,6 @@ export async function launchAdvisorFork(
 	}
 	if (!existsSync(verdictExtensionPath)) {
 		return { ok: false, text: `Advisor not started: verdict extension not found (${verdictExtensionPath}).` };
-	}
-	if (!isWatchdogAvailable(pi)) {
-		return {
-			ok: false,
-			text: "Advisor not started: the main session needs the watchdog extension for the advisor tool's wrap-up semantics. Load pi-watchdog and retry.",
-		};
 	}
 	const paths = resolvePaths(`${kebab("advisor-fork")}-${shortId()}`);
 	mkdirSync(paths.dir, { recursive: true });
