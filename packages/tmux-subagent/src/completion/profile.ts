@@ -18,6 +18,7 @@ export interface CompletionProfile {
 	outputRedirect: string;
 	watchdogArgs: string[];
 	rollbackOnHookFailure: boolean;
+	requiresDetails: boolean;
 	exitNote: string;
 }
 
@@ -42,6 +43,7 @@ export function resolveCompletion(
 				),
 			],
 			rollbackOnHookFailure: false,
+			requiresDetails: detailsRequired,
 			exitNote:
 				"exit file 0 = clean wrap-up with a non-empty deliverable; 98 = wrapped up without a deliverable; 96 = user quit; other non-zero or missing = failure/abnormal exit.",
 		};
@@ -52,6 +54,7 @@ export function resolveCompletion(
 		outputRedirect: "",
 		watchdogArgs: [],
 		rollbackOnHookFailure: true,
+		requiresDetails: false,
 		exitNote:
 			"No-watchdog sub-agent: 0 = settled with a non-empty deliverable; 98 = settled without one; 96 = user quit; missing/other = failure or abnormal exit.",
 	};
@@ -60,7 +63,10 @@ export function resolveCompletion(
 export function buildPaneCommand(completion: CompletionProfile, flags: string[], paths: SubagentPaths): string {
 	const briefTask = shQuote(`Read the brief at ${paths.briefPath} and execute it fully.`);
 	const piCommand = `${completion.piCommandPrefix} ${flags.join(" ")} ${briefTask}${completion.outputRedirect}`;
-	return `${piCommand}; pi_status=$?; if [ ! -e ${paths.exitFile} ]; then echo "$pi_status" > ${paths.exitFile}; fi`;
+	const completionCheck = completion.requiresDetails
+		? `if [ "$pi_status" -eq 0 ] && [ -s ${paths.artifactPath} ] && [ -s ${paths.detailsPath} ]; then echo 0; else echo 98; fi`
+		: `echo "$pi_status"`;
+	return `${piCommand}; pi_status=$?; if [ ! -e ${paths.exitFile} ]; then ${completionCheck} > ${paths.exitFile}; fi`;
 }
 
 export async function registerPaneDiedHook(paths: SubagentPaths): Promise<string | undefined> {
