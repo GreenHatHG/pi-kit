@@ -100,6 +100,7 @@ function round(gate: VerificationGate, verdict: "PASS" | "FAIL" | "PARTIAL", fil
 	const artifact = join(env.dir, `report-${Math.random().toString(36).slice(2)}.md`);
 	if (file) writeFileSync(file, `// touched again ${Math.random()}`);
 	gate.recordVerifierStarted(artifact);
+	writeFileSync(`${artifact.slice(0, artifact.lastIndexOf("/") + 1)}details.md`, "check details\n");
 	writeFileSync(artifact, `# report\n\nVERDICT: ${verdict}\n`);
 	gate.recordVerdictFromReport();
 }

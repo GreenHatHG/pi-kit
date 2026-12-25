@@ -90,6 +90,26 @@ describe("setupAppendTool", () => {
 		expect(readFileSync(target, "utf8")).toBe("first");
 	});
 
+	test("core target requires non-empty details first", async () => {
+		restoreArgv?.();
+		restoreArgv = useArgv([`--${PANE_FLAGS.pane}`, `--${PANE_FLAGS.artifact}`, target, `--${PANE_FLAGS.details}`]);
+		const rt = mockPi();
+		setupAppendTool(rt.pi);
+		await expect(rt.call({ target: "core", content: "core" })).rejects.toThrow("requires a non-empty details.md first");
+		await rt.call({ target: "details", content: "details" });
+		await rt.call({ target: "core", content: "core" });
+		expect(readFileSync(target, "utf8")).toBe("core");
+	});
+
+	test("details target is unavailable outside a verification pane", async () => {
+		useArtifact(target);
+		const rt = mockPi();
+		setupAppendTool(rt.pi);
+		await expect(rt.call({ target: "details", content: "details" })).rejects.toThrow(
+			"only available for verification reports",
+		);
+	});
+
 	test("the result echoes appended chars, file size, and the file tail", async () => {
 		useArtifact(target);
 		const rt = mockPi();

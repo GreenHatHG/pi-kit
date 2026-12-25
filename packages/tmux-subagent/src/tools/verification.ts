@@ -125,6 +125,14 @@ export function setupVerification(pi: ExtensionAPI, gate: VerificationGate, laun
 						"For verify: changed files, approach, and caveats. Do not paste test results or claim things work.",
 				}),
 			),
+			max_char: Type.Optional(
+				Type.Integer({ minimum: 1, description: "Maximum characters per deliverable_append call." }),
+			),
+			write_mode: Type.Optional(
+				Type.Union([Type.Literal("single"), Type.Literal("chunked")], {
+					description: "Use one append by default; choose chunked to write in batches.",
+				}),
+			),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const action = params.action ?? "verify";
@@ -154,12 +162,17 @@ export function setupVerification(pi: ExtensionAPI, gate: VerificationGate, laun
 				pendingPaths.length === 0
 					? "\n\n[verification] No write/edit was recorded in this burst, so this verdict cannot clear the gate. Changes made through bash are invisible to it."
 					: "";
+			const options = {
+				...(params.max_char === undefined ? {} : { maxChar: params.max_char }),
+				...(params.write_mode === undefined ? {} : { writeMode: params.write_mode }),
+			};
 			const r = await launch(
 				params.question,
 				context,
 				undefined,
 				ctx.sessionManager.getSessionId(),
 				collectUserWords(ctx),
+				options,
 			);
 			if (r.ok) {
 				if (r.artifactPath && r.exitFile) {

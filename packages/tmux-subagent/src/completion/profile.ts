@@ -21,7 +21,11 @@ export interface CompletionProfile {
 	exitNote: string;
 }
 
-export function resolveCompletion(useWatchdog: boolean, paths: SubagentPaths): CompletionProfile {
+export function resolveCompletion(
+	useWatchdog: boolean,
+	paths: SubagentPaths,
+	detailsRequired = false,
+): CompletionProfile {
 	if (useWatchdog) {
 		return {
 			kind: "watchdog",
@@ -34,7 +38,7 @@ export function resolveCompletion(useWatchdog: boolean, paths: SubagentPaths): C
 				shQuote(`${paths.dir}/pi.pid`),
 				`--${WATCHDOG_ONSTOP_FLAG}`,
 				shQuote(
-					`if [ -s ${paths.dir}/pi.pid ] && [ "$(cat ${paths.dir}/pi.pid)" != "$PPID" ]; then if [ "$(cat ${paths.exitFile} 2>/dev/null)" != "96" ]; then echo 98 > ${paths.exitFile}; fi; echo "$(date -u +%FT%TZ) ON_STOP gated (pidfile=$(cat ${paths.dir}/pi.pid 2>/dev/null) ppid=$PPID)" >> ${paths.dir}/signals.log 2>/dev/null; TMUX= tmux -L ${SOCKET} wait-for -S ${paths.done}; exit 0; fi; echo "$(date -u +%FT%TZ) ON_STOP fired (pi pid=$PPID)" >> ${paths.dir}/signals.log 2>/dev/null; if [ "$(cat ${paths.exitFile} 2>/dev/null)" != "96" ]; then if [ -s ${paths.artifactPath} ]; then echo 0; else echo 98; fi > ${paths.exitFile}; fi && TMUX= tmux -L ${SOCKET} wait-for -S ${paths.done} && sleep 0.3 && TMUX= tmux -L ${SOCKET} kill-session -t ${paths.session}`,
+					`if [ -s ${paths.dir}/pi.pid ] && [ "$(cat ${paths.dir}/pi.pid)" != "$PPID" ]; then if [ "$(cat ${paths.exitFile} 2>/dev/null)" != "96" ]; then echo 98 > ${paths.exitFile}; fi; echo "$(date -u +%FT%TZ) ON_STOP gated (pidfile=$(cat ${paths.dir}/pi.pid 2>/dev/null) ppid=$PPID)" >> ${paths.dir}/signals.log 2>/dev/null; TMUX= tmux -L ${SOCKET} wait-for -S ${paths.done}; exit 0; fi; echo "$(date -u +%FT%TZ) ON_STOP fired (pi pid=$PPID)" >> ${paths.dir}/signals.log 2>/dev/null; if [ "$(cat ${paths.exitFile} 2>/dev/null)" != "96" ]; then if [ -s ${paths.artifactPath} ] && ${detailsRequired ? `[ -s ${paths.detailsPath} ]` : `true`}; then echo 0; else echo 98; fi > ${paths.exitFile}; fi && TMUX= tmux -L ${SOCKET} wait-for -S ${paths.done} && sleep 0.3 && TMUX= tmux -L ${SOCKET} kill-session -t ${paths.session}`,
 				),
 			],
 			rollbackOnHookFailure: false,

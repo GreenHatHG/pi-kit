@@ -69,6 +69,7 @@ function harness() {
 function round(gate: VerificationGate, verdict: "PASS" | "FAIL"): void {
 	const artifact = join(env.dir, `report-${Math.random().toString(36).slice(2)}.md`);
 	gate.recordVerifierStarted(artifact);
+	writeFileSync(`${artifact.slice(0, artifact.lastIndexOf("/") + 1)}details.md`, "check details\n");
 	writeFileSync(artifact, `# report\n\nVERDICT: ${verdict}\n`);
 	gate.recordVerdictFromReport();
 }

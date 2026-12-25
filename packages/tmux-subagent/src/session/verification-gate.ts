@@ -8,7 +8,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isEditToolResult, isWriteToolResult } from "@earendil-works/pi-coding-agent";
 import {
@@ -532,7 +532,9 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 			if (!artifactPath) return undefined;
 			if (expectedArtifactPath && expectedArtifactPath !== artifactPath) return undefined;
 			if (!existsSync(artifactPath)) return undefined;
-			if (state.verifierSnapshot.length === 0) return undefined; // the "PASS with paths: []" bug: an empty round would clear the pending set
+			if (state.verifierSnapshot.length === 0) return undefined; // an empty round cannot clear pending changes
+			const detailsPath = join(dirname(artifactPath), "details.md");
+			if (!existsSync(detailsPath) || statSync(detailsPath).size === 0) return undefined;
 			const report = readFileSync(artifactPath, "utf8");
 			const verdict = parseVerdict(report);
 			if (!verdict) return undefined;

@@ -12,9 +12,9 @@
  * every flag, so pi rejects a typo or a flag from an uninstalled extension and documents them.
  */
 
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS, resolveDeliverableWriteChunkMaxChars } from "./config";
+import { type DeliverableWriteOptions, resolveDeliverableWriteLimit } from "./config";
 import type { SubagentPaths } from "./paths";
 
 /** Every name starts with `pi-kit-`, so it cannot collide with a pi flag or another extension's flag. */
@@ -25,6 +25,7 @@ export const PANE_FLAGS = {
 	done: "pi-kit-done",
 	debugLog: "pi-kit-debug",
 	artifact: "pi-kit-artifact",
+	details: "pi-kit-details",
 	chunkChars: "pi-kit-chunk-chars",
 	commitGuard: "pi-kit-commit-guard",
 	socket: "pi-kit-socket",
@@ -40,6 +41,7 @@ const DESCRIPTIONS: Array<[string, "boolean" | "string", string]> = [
 	[PANE_FLAGS.done, "string", "tmux wait-for channel this pane signals when it wraps up."],
 	[PANE_FLAGS.debugLog, "string", "Flight-recorder log path for this pane."],
 	[PANE_FLAGS.artifact, "string", "Deliverable path; write/edit is fenced to it."],
+	[PANE_FLAGS.details, "boolean", "Verification panes must write a non-empty details.md beside result.md."],
 	[PANE_FLAGS.chunkChars, "string", "Maximum characters per write payload in this pane."],
 	[PANE_FLAGS.socket, "string", "tmux socket name this pane signals on."],
 	[PANE_FLAGS.verdictArtifact, "string", "Advisor verdict artifact path."],
@@ -68,10 +70,12 @@ function hasFlag(name: string): boolean {
 	return process.argv.slice(2).some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
 }
 
-export const DEFAULT_CHUNK_CHARS = DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS;
+export const DEFAULT_CHUNK_CHARS = 4000;
 
-function resolveChunkChars(): string {
-	return String(resolveDeliverableWriteChunkMaxChars());
+function resolveChunkChars(chunkChars?: number | null): string | undefined {
+	if (chunkChars === null) return undefined;
+	const value = chunkChars ?? resolveDeliverableWriteLimit();
+	return value === undefined ? undefined : String(value);
 }
 
 /** Parsed once at factory time: the launch line never changes while the process lives. */
@@ -82,6 +86,7 @@ export interface ProcessRole {
 	done?: string | undefined;
 	debugLog?: string | undefined;
 	artifact?: string | undefined;
+	detailsRequired: boolean;
 	socket?: string | undefined;
 	verdictArtifact?: string | undefined;
 }
@@ -95,6 +100,7 @@ export function resolveProcessRole(): ProcessRole {
 		done: flagValue(PANE_FLAGS.done),
 		debugLog: flagValue(PANE_FLAGS.debugLog),
 		artifact: pane ? flagValue(PANE_FLAGS.artifact) : undefined,
+		detailsRequired: pane && hasFlag(PANE_FLAGS.details),
 		socket: flagValue(PANE_FLAGS.socket),
 		verdictArtifact: flagValue(PANE_FLAGS.verdictArtifact),
 	};
@@ -114,8 +120,17 @@ export function paneArtifact(): string | undefined {
 	return p ? resolve(p) : undefined;
 }
 
+export function paneDetailsArtifact(): string | undefined {
+	if (!resolveProcessRole().detailsRequired) return undefined;
+	const p = paneArtifact();
+	return p ? `${dirname(p)}/details.md` : undefined;
+}
+
 /** pi CLI args for a task / web-research / verification pane. */
-export function paneFlags(paths: SubagentPaths, opts: { watchdog: boolean }): string[] {
+export function paneFlags(
+	paths: SubagentPaths,
+	opts: { watchdog: boolean; detailsRequired?: boolean; writeOptions?: DeliverableWriteOptions },
+): string[] {
 	const args = [
 		`--${PANE_FLAGS.pane}`,
 		`--${PANE_FLAGS.exitFile}`,
@@ -126,11 +141,14 @@ export function paneFlags(paths: SubagentPaths, opts: { watchdog: boolean }): st
 		`${paths.dir}/signals.log`,
 		`--${PANE_FLAGS.artifact}`,
 		paths.artifactPath,
-		`--${PANE_FLAGS.chunkChars}`,
-		resolveChunkChars(),
 		`--${PANE_FLAGS.commitGuard}`,
 		"off",
 	];
+	const chunkChars = resolveChunkChars(
+		opts.writeOptions === undefined ? undefined : resolveDeliverableWriteLimit(opts.writeOptions),
+	);
+	if (chunkChars !== undefined) args.push(`--${PANE_FLAGS.chunkChars}`, chunkChars);
+	if (opts.detailsRequired) args.push(`--${PANE_FLAGS.details}`);
 	if (opts.watchdog) args.push(`--${PANE_FLAGS.watchdog}`);
 	return args;
 }

@@ -68,18 +68,18 @@ export default async function (pi: ExtensionAPI) {
 		notifyAdvisorMissingModel(pi);
 	}
 
-	setupWebResearch(pi, (question, context, _sessionFile, parentSessionId) =>
-		launchSub(pi, question, context, webResearchMode, [], { parentSessionId }),
+	setupWebResearch(pi, (question, context, _sessionFile, parentSessionId, _userWords, writeOptions) =>
+		launchSub(pi, question, context, webResearchMode, [], { parentSessionId, writeOptions }),
 	);
 
-	setupSpawnSub(pi, (question, context, _sessionFile, parentSessionId) =>
-		launchSub(pi, question, context, taskMode, [], { parentSessionId }),
+	setupSpawnSub(pi, (question, context, _sessionFile, parentSessionId, _userWords, writeOptions) =>
+		launchSub(pi, question, context, taskMode, [], { parentSessionId, writeOptions }),
 	);
 
 	// tool always registered; the gate reads its enabled flag at decision time, not load time
 	const verificationGate = setupVerificationGate(pi);
-	setupVerification(pi, verificationGate, (question, context, _sessionFile, parentSessionId, userWords) =>
-		launchSub(pi, question, context, verificationMode, [], { parentSessionId, userWords }),
+	setupVerification(pi, verificationGate, (question, context, _sessionFile, parentSessionId, userWords, writeOptions) =>
+		launchSub(pi, question, context, verificationMode, [], { parentSessionId, userWords, writeOptions }),
 	);
 	setupVerificationSettings(pi);
 }

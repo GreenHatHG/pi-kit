@@ -14,7 +14,7 @@
  */
 import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { paneArtifact, paneChunkChars } from "../core/pane";
+import { paneArtifact, paneChunkChars, paneDetailsArtifact } from "../core/pane";
 import { onEvent } from "../registry";
 
 function overCapReason(
@@ -30,11 +30,10 @@ function overCapReason(
 	);
 }
 
-function whitelistPath(): string | undefined {
-	return paneArtifact();
+function whitelistPaths(): string[] {
+	return [paneArtifact(), paneDetailsArtifact()].filter((p): p is string => Boolean(p));
 }
 
-/** Unset or not a positive integer = gate off, never a guessed cap. */
 export function chunkChars(): number | undefined {
 	return paneChunkChars();
 }
@@ -61,9 +60,9 @@ export function pathIsAllowed(inputPath: string | undefined, whitelist: string):
 
 /** No-op when this process was not launched as a fenced pane. */
 export function setupWriteFence(pi: ExtensionAPI): void {
-	const whitelist = whitelistPath();
+	const whitelist = whitelistPaths();
 	const cap = chunkChars();
-	if (!whitelist) return;
+	if (whitelist.length === 0) return;
 
 	onEvent(
 		pi,
@@ -87,7 +86,7 @@ export function setupWriteFence(pi: ExtensionAPI): void {
 				return;
 			}
 			const inputPath = input?.path;
-			if (typeof inputPath === "string" && pathIsAllowed(inputPath, whitelist)) {
+			if (typeof inputPath === "string" && whitelist.some((path) => pathIsAllowed(inputPath, path))) {
 				// in-fence: an unset cap means the size gate is off
 				if (cap !== undefined) {
 					const payload = payloadChars(e.toolName, input);
@@ -100,7 +99,7 @@ export function setupWriteFence(pi: ExtensionAPI): void {
 			return {
 				block: true,
 				reason:
-					`This sub-agent's writes are fenced to one file: ${whitelist}. ` +
+					`This sub-agent's writes are fenced to these report files: ${whitelist.join(", ")}. ` +
 					`The ${e.toolName} call targeted ${typeof inputPath === "string" ? inputPath : "(no path)"}, which is outside the fence. ` +
 					`Write your deliverable to the fenced path instead.`,
 			};

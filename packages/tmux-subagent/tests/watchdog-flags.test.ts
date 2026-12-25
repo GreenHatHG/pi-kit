@@ -15,6 +15,7 @@ const paths: SubagentPaths = {
 	dir: "/tmp/pi-sub-s-aaaa",
 	briefPath: "/tmp/pi-sub-s-aaaa/brief.md",
 	artifactPath: "/tmp/pi-sub-s-aaaa/result.md",
+	detailsPath: "/tmp/pi-sub-s-aaaa/details.md",
 	exitFile: "/tmp/pi-sub-s-aaaa/exit",
 	logPath: "/tmp/pi-sub-s-aaaa/log",
 };
@@ -40,6 +41,7 @@ describe("watchdog flag names", () => {
 			PANE_FLAGS.done,
 			PANE_FLAGS.debugLog,
 			PANE_FLAGS.artifact,
+			PANE_FLAGS.details,
 			PANE_FLAGS.chunkChars,
 			PANE_FLAGS.commitGuard,
 			PANE_FLAGS.socket,
@@ -51,6 +53,7 @@ describe("watchdog flag names", () => {
 			"pi-kit-done",
 			"pi-kit-debug",
 			"pi-kit-artifact",
+			"pi-kit-details",
 			"pi-kit-chunk-chars",
 			"pi-kit-commit-guard",
 			"pi-kit-socket",

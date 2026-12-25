@@ -8,9 +8,17 @@ import { onEvent } from "../registry";
 export const USER_EXIT_CODE = 96;
 export const NO_DELIVERABLE_EXIT_CODE = 98;
 
-export function settledExitCode(aborted: boolean, artifactPath: string | undefined): number | undefined {
+export function settledExitCode(
+	aborted: boolean,
+	artifactPath: string | undefined,
+	detailsRequired = false,
+): number | undefined {
 	if (aborted) return undefined;
-	if (artifactPath && existsSync(artifactPath) && statSync(artifactPath).size > 0) return 0;
+	if (artifactPath && existsSync(artifactPath) && statSync(artifactPath).size > 0) {
+		if (!detailsRequired) return 0;
+		const detailsPath = `${artifactPath.slice(0, artifactPath.lastIndexOf("/") + 1)}details.md`;
+		if (existsSync(detailsPath) && statSync(detailsPath).size > 0) return 0;
+	}
 	return NO_DELIVERABLE_EXIT_CODE;
 }
 
@@ -65,7 +73,7 @@ export function setupSubagentCompletion(pi: ExtensionAPI, role: ProcessRole): vo
 			},
 			(event: unknown) => {
 				const aborted = (event as { aborted?: boolean } | undefined)?.aborted === true;
-				const code = settledExitCode(aborted, role.artifact);
+				const code = settledExitCode(aborted, role.artifact, role.detailsRequired);
 				if (code === undefined) return;
 				finish(code);
 				if (role.done) void runTmux(["kill-session", "-t", sessionFromDone(role.done) ?? ""]);

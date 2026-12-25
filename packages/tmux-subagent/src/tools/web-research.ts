@@ -34,9 +34,28 @@ export function setupWebResearch(pi: ExtensionAPI, launch: LaunchFn): void {
 					].join(" "),
 				}),
 			),
+			max_char: Type.Optional(
+				Type.Integer({ minimum: 1, description: "Maximum characters per deliverable_append call." }),
+			),
+			write_mode: Type.Optional(
+				Type.Union([Type.Literal("single"), Type.Literal("chunked")], {
+					description: "Use one append by default; choose chunked to write in batches.",
+				}),
+			),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const r = await launch(params.question, params.context, undefined, ctx.sessionManager.getSessionId());
+			const options = {
+				...(params.max_char === undefined ? {} : { maxChar: params.max_char }),
+				...(params.write_mode === undefined ? {} : { writeMode: params.write_mode }),
+			};
+			const r = await launch(
+				params.question,
+				params.context,
+				undefined,
+				ctx.sessionManager.getSessionId(),
+				undefined,
+				options,
+			);
 			if (r.ok) {
 				// brief/reply are appendEntry only: display, not LLM context
 				showSubagentBrief(pi, r, webResearchMode.display);

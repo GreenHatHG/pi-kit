@@ -4,10 +4,10 @@
  * cwd. The old cwd-relative existsSync silently dropped the web tools whenever pi was
  * launched outside ~/Projects/pi-kit.
  */
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { resolveWebAccessDir } from "../src/core/web-access";
 
 const RELATIVE_ENTRY = "../../Projects/pi-web-access/index.ts";

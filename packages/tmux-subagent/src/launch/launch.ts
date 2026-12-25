@@ -8,6 +8,7 @@ import {
 	resolveCompletion,
 	WATCHDOG_TOOL,
 } from "../completion/profile";
+import type { DeliverableWriteOptions } from "../core/config";
 import { paneFlags } from "../core/pane";
 import { kebab, resolvePaths, type SubagentPaths, shortId } from "../core/paths";
 import { runTmux, SOCKET, styleSubagentSession } from "../core/tmux";
@@ -58,6 +59,7 @@ interface LaunchResult {
 	brief?: string;
 	session?: string;
 	artifactPath?: string;
+	detailsPath?: string;
 	exitFile?: string;
 	done?: string;
 	logPath?: string;
@@ -104,7 +106,13 @@ tmux -L pi-sub kill-session -t ${session}
 tmux -L pi-sub kill-server`;
 }
 
-function startedResult(paths: SubagentPaths, completion: CompletionProfile, brief: string, note = ""): LaunchResult {
+function startedResult(
+	paths: SubagentPaths,
+	completion: CompletionProfile,
+	brief: string,
+	requiresDetails: boolean,
+	note = "",
+): LaunchResult {
 	return {
 		ok: true,
 		text: `Sub-agent started (deliverable: ${paths.artifactPath}).${note} ${buildMainAgentNote(paths, completion.exitNote)}`,
@@ -112,6 +120,7 @@ function startedResult(paths: SubagentPaths, completion: CompletionProfile, brie
 		session: paths.session,
 		artifactPath: paths.artifactPath,
 		exitFile: paths.exitFile,
+		...(requiresDetails ? { detailsPath: paths.detailsPath } : {}),
 		done: paths.done,
 		logPath: paths.logPath,
 		brief,
@@ -128,6 +137,7 @@ export async function launchSub(
 		parentSessionId?: string | undefined;
 		/** verbatim user text; only the verification brief uses it */
 		userWords?: string | undefined;
+		writeOptions?: DeliverableWriteOptions | undefined;
 	},
 ): Promise<LaunchResult> {
 	if (!question.trim()) {
@@ -140,20 +150,24 @@ export async function launchSub(
 		return { ok: false, text: "Could not figure out the current main session; sub-agent not started." };
 	}
 	const paths = resolvePaths(`${kebab(question)}-${shortId()}`);
-	const completion = resolveCompletion(useWatchdog, paths);
+	const completion = resolveCompletion(useWatchdog, paths, mode.requiresDetails === true);
 
 	const clash = await existingSessionReport(paths.session);
 	if (clash) {
 		return { ok: false, text: clash };
 	}
 
-	const brief = mode.brief(question, context, paths.artifactPath, useWatchdog, opts?.userWords);
+	const brief = mode.brief(question, context, paths.artifactPath, useWatchdog, opts?.userWords, opts?.writeOptions);
 	prepareRunDir(paths, brief);
 
 	// pi's single-value flags (--model/--tools/--system-prompt) are last-wins, so the caller's
 	// extraArgs must come after the mode preset to override it
 	const flags: string[] = [
-		...paneFlags(paths, { watchdog: useWatchdog }),
+		...paneFlags(paths, {
+			watchdog: useWatchdog,
+			...(mode.requiresDetails ? { detailsRequired: true } : {}),
+			...(opts?.writeOptions ? { writeOptions: opts.writeOptions } : {}),
+		}),
 		...completion.watchdogArgs,
 		...mode.presetFlags(useWatchdog),
 		...extraArgs,
@@ -216,10 +230,11 @@ export async function launchSub(
 			session: paths.session,
 			artifactPath: paths.artifactPath,
 			exitFile: paths.exitFile,
+			...(mode.requiresDetails ? { detailsPath: paths.detailsPath } : {}),
 			done: paths.done,
 			logPath: paths.logPath,
 		};
 	}
 
-	return startedResult(paths, completion, brief, labelNote);
+	return startedResult(paths, completion, brief, mode.requiresDetails === true, labelNote);
 }

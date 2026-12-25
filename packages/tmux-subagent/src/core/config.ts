@@ -7,7 +7,24 @@ export { agentDir };
 
 export const DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS = 4000;
 
-/** The ":" suffixes pi --model accepts; a level pi does not know stays part of the model id. */
+export type DeliverableWriteMode = "single" | "chunked";
+
+export interface DeliverableWriteOptions {
+	maxChar?: number | undefined;
+	writeMode?: DeliverableWriteMode | undefined;
+}
+
+/** Resolve the cap for one launch. A request max_char always enables chunking. */
+export function resolveDeliverableWriteLimit(options: DeliverableWriteOptions = {}): number | undefined {
+	if (typeof options.maxChar === "number" && Number.isInteger(options.maxChar) && options.maxChar > 0) {
+		return options.maxChar;
+	}
+	if (options.writeMode === "single") return undefined;
+	if (options.writeMode === "chunked") {
+		return resolveDeliverableWriteChunkMaxChars() ?? DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS;
+	}
+	return resolveDeliverableWriteChunkMaxChars();
+}
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
 
@@ -32,11 +49,9 @@ export function kitStringField(key: string): string | undefined {
 	return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
 }
 
-export function resolveDeliverableWriteChunkMaxChars(): number {
+export function resolveDeliverableWriteChunkMaxChars(): number | undefined {
 	const value = kitRaw("deliverableWriteChunkMaxChars");
-	return typeof value === "number" && Number.isInteger(value) && value > 0
-		? value
-		: DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS;
+	return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
 /** Advisor round budget (assistant messages); 0 = unlimited, still bounded by the 30-min fork timeout. */

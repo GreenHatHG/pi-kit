@@ -11,9 +11,9 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { resolveDeliverableWriteChunkMaxChars } from "../src/core/config";
-import { useAgentDir } from "./helpers/agent-dir";
 import { DEFAULT_CHUNK_CHARS, PANE_FLAGS, paneFlags } from "../src/core/pane";
 import { chunkChars, pathIsAllowed, payloadChars, setupWriteFence } from "../src/session/write-fence";
+import { useAgentDir } from "./helpers/agent-dir";
 import { useArgv } from "./helpers/argv";
 
 let dir: string;
@@ -43,9 +43,7 @@ function usePane(opts: { artifact?: string; cap?: string } = {}): void {
 }
 
 function useOperatorCap(value: string | undefined): void {
-	restoreAgentDir = useAgentDir(
-		value === undefined ? {} : { deliverableWriteChunkMaxChars: Number(value) },
-	).restore;
+	restoreAgentDir = useAgentDir(value === undefined ? {} : { deliverableWriteChunkMaxChars: Number(value) }).restore;
 }
 
 const paths = {
@@ -54,6 +52,7 @@ const paths = {
 	dir: "/tmp/x",
 	briefPath: "",
 	artifactPath: "/tmp/x/result.md",
+	detailsPath: "/tmp/x/details.md",
 	exitFile: "",
 	logPath: "",
 };
@@ -190,18 +189,24 @@ describe("paneFlags (launcher side)", () => {
 		expect(args[i + 1]).toBe("8000");
 	});
 
-	test("an unset cap falls back to the shared default", () => {
+	test("an unset cap is omitted for the default single-call mode", () => {
 		useOperatorCap(undefined);
 		const args = paneFlags(paths, { watchdog: true });
+		expect(args).not.toContain(`--${PANE_FLAGS.chunkChars}`);
+	});
+
+	test("chunked mode uses the safe fallback when no global cap is configured", () => {
+		useOperatorCap(undefined);
+		const args = paneFlags(paths, { watchdog: true, writeOptions: { writeMode: "chunked" } });
 		const i = args.indexOf(`--${PANE_FLAGS.chunkChars}`);
 		expect(args[i + 1]).toBe(String(DEFAULT_CHUNK_CHARS));
 	});
 
-	test("a missing or invalid setting resolves to the default", () => {
+	test("a missing or invalid setting resolves to no default cap", () => {
 		useOperatorCap("0");
-		expect(resolveDeliverableWriteChunkMaxChars()).toBe(DEFAULT_CHUNK_CHARS);
+		expect(resolveDeliverableWriteChunkMaxChars()).toBeUndefined();
 		useOperatorCap("invalid");
-		expect(resolveDeliverableWriteChunkMaxChars()).toBe(DEFAULT_CHUNK_CHARS);
+		expect(resolveDeliverableWriteChunkMaxChars()).toBeUndefined();
 	});
 
 	test("the pane identity flags are all present", () => {

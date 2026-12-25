@@ -24,6 +24,7 @@ export interface SubagentPaths {
 	dir: string;
 	briefPath: string;
 	artifactPath: string;
+	detailsPath: string;
 	exitFile: string;
 	logPath: string;
 }
@@ -36,6 +37,7 @@ export function resolvePaths(session: string): SubagentPaths {
 		dir,
 		briefPath: join(dir, "brief.md"),
 		artifactPath: join(dir, "result.md"),
+		detailsPath: join(dir, "details.md"),
 		exitFile: join(dir, "exit"),
 		logPath: join(dir, "log"),
 	};

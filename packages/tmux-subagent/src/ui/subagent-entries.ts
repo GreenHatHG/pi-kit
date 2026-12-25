@@ -21,6 +21,7 @@ interface SubagentLaunchInfo {
 	brief?: string;
 	session?: string;
 	artifactPath?: string;
+	detailsPath?: string;
 	exitFile?: string;
 	done?: string;
 	logPath?: string;
@@ -116,6 +117,7 @@ export function watchSubagentReply(pi: ExtensionAPI, r: SubagentLaunchInfo, disp
 		void watchSubagentResult(pi, {
 			session: r.session,
 			artifactPath: r.artifactPath,
+			...(r.detailsPath ? { detailsPath: r.detailsPath } : {}),
 			exitFile: r.exitFile,
 			done: r.done,
 			logPath: r.logPath ?? "",
@@ -148,6 +150,7 @@ async function watchSubagentResult(
 	opts: {
 		session: string;
 		artifactPath: string;
+		detailsPath?: string;
 		exitFile: string;
 		done: string;
 		logPath: string;
@@ -155,7 +158,7 @@ async function watchSubagentResult(
 		label: string;
 	},
 ): Promise<void> {
-	const { session, artifactPath, exitFile, done, logPath, label } = opts;
+	const { session, artifactPath, detailsPath, exitFile, done, logPath, label } = opts;
 	const started = Date.now();
 	while (Date.now() - started < WATCH_TOTAL_LIMIT) {
 		if (existsSync(exitFile)) break;
@@ -201,7 +204,9 @@ async function watchSubagentResult(
 		pi.appendEntry(SUBAGENT_REPLY_ENTRY, {
 			label,
 			body: existsSync(artifactPath) && ok ? readFileSync(artifactPath, "utf8") : failureLog(logPath),
-			note: ok ? `exit 0 · ${artifactPath}` : `exit ${code || "missing"} (abnormal exit) · ${artifactPath}`,
+			note: ok
+				? `exit 0 · ${artifactPath}${detailsPath ? ` · details: ${detailsPath}` : ""}`
+				: `exit ${code || "missing"} (abnormal exit) · ${artifactPath}`,
 		});
 		return;
 	}
