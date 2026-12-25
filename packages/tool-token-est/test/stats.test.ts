@@ -25,6 +25,13 @@ test("measureToolResult counts images using Pi's image budget", () => {
 	expect(ESTIMATED_IMAGE_CHARS).toBe(4800);
 });
 
+test("measureToolResult counts special token spellings as ordinary text", () => {
+	const text = "before <|endoftext|> after";
+	const stats = measureToolResult({ content: [{ type: "text", text }] });
+	expect(stats.textChars).toBe(text.length);
+	expect(stats.tokens).toBeGreaterThan(0);
+});
+
 test("measureToolResult tolerates missing content", () => {
 	expect(measureToolResult(undefined)).toEqual({ textChars: 0, imageCount: 0, tokens: 0 });
 	expect(measureToolResult({})).toEqual({ textChars: 0, imageCount: 0, tokens: 0 });

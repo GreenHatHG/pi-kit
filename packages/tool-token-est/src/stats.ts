@@ -50,7 +50,7 @@ export function measureToolResult(result: ToolResultLike | undefined): ToolResul
 
 	// Joined with no separator: BPE merges across the seam can undercount by ≤1 token per
 	// block — fine for a TUI estimate.
-	const textTokens = getEncoder().encode(textParts.join("")).length;
+	const textTokens = getEncoder().encode(textParts.join(""), [], []).length;
 	const imageTokens = imageCount * Math.ceil(ESTIMATED_IMAGE_CHARS / 4);
 
 	return {
