@@ -1040,4 +1040,51 @@ const USABLE = new Set(["stop", "toolUse"]);
 
 方法是通过一个配置项去管理，这个配置项统一放到一个文件里面，就是pi-kit里面的插件共享，虽然pi-kit每个插件都能单独安装，但是配置文件是共享的，如果设置了某个功能，但是没安装插件，自然跳过不会生效，这样也方便管理。
 
+```ts
+"onError": "nudge" | "stop"
+```
 
+下面说明下三种情况的配置：
+- 只开启 pi-retry，配置没生效，因为 watchdog 没有安装
+- 两个都开启，onError 设置为 stop：
+  ```json
+    {
+      "packages": ["https://github.com/monotykamary/pi-retry", ".../packages/watchdog"],
+      "piRetry": { "messageFreeRetries": true },
+      "piKit": { "watchdog": { "onError": "stop" } }
+    }
+  ```
+  - pi-retry 发出 continue:true，watchdog 跳过，不执行核心 nudge 逻辑
+  - 不是 USABLE row，且没有 continue:true，代表 pi-retry 重试次数达到上限，或者是永久性失败，watchdog 只是显示通知，没有执行核心 nudge 逻辑。
+  - USABLE row：watchdog 执行核心 nudge 逻辑。
+  - 如果是打算用 watchdog 来处理回复截断，用这个配置就行了，因为回复截断就是 USABLE row，它不是错误，只是没有返回完整，那么执行能执行 watchdog 的核心 nudge 逻辑。
+- 只开启 watchdog，且 onError 设置为 nudge：
+    ```json
+      { "piKit": { "watchdog": { "onError": "nudge" } } }
+    ```
+    - 这个是默认策略，不用配置也是这个策略。
+    - 不是 USABLE row：pi 自带的重试策略执行完成之后，还是失败，执行 watchdog 核心的 nudge 逻辑。
+    - USABLE row：和上述一样。
+
+
+## tmux-subagent 与 watchdog
+
+因为之前 subagent 依赖了 watchdog 的 onStop 来退出，现在可能会不开启 watchdog。
+
+如果开启了 watchdog，不管有没有 pi-retry，都使用 watchdog 的 onStop，这点和上面的 【pi-retry 和 watchdog】章节一致：
+
+也就是两个都开启的情况下，watchdog 依旧正常运行，只不过行为稍微规范一点，也就是得配置 onError。
+- stop：此时 subagent 依旧走 onStop 退出，但是没有结果，因为用户设置了 stop，是承认 pi-retry 能捕捉所有错误，但是错误重试都失败了，watchdog 再重试也没有什么意义。
+- nudge：watchdog 会 nudge，走 nudge 核心逻辑后 onStop 退出。
+
+如果没有开启 watchdog，那么就依靠 agent_settled 状态来标记：
+- result.md 内容不为空，则标记成功并关闭 subagent。
+- 没有 result.md，则标记失败并关闭。
+
+这里有一个问题就是，agent 还没有写完结论，就停止了，那么这时候的 result.md 也是只有一半，这也算是回复截断的问题，只能开 watchdog。
+
+对于没有 result.md，这个不增加额外干预，因为 pi-retry 或者是 pi 原生重试都已经试过了，额外干预不如引入 pi-retry，或者是提高重试次数。
+
+---
+
+用户按下 esc 是否算退出？这个是不算的，很多时候使用交互性 tmux 是为了能够方便介入，使用 esc 打断并重新发送指令，我建议是监听 ctrl + d 算退出。
