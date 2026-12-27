@@ -9,7 +9,7 @@ Pi Coding Agent 的终端多路复用工具集：用 `fzf` 选择并跳转到运
 | `tmux.conf` | tmux / Byobu 配置的唯一事实源，Mac 与 VPS 同一份。`scripts/deploy.sh` 把它同时软链到 `~/.tmux.conf`（原生 tmux 读取）与 `~/.byobu/keybindings.tmux`（Byobu 的 `profiles/tmuxrc` 第 35 行 source），保证两边配置一致。窗口栏显示「名称@位置」（如 `pi@main` / `pi@wt:5`），一眼区分主仓与各 worktree |
 | `tmux.darwin.conf` | macOS 专属配置（目前只有 `bind v` 用 `open -a` 打开 VS Code）。由 `tmux.conf` 末尾的 `if-shell` 在 Darwin 上 source，Linux 上不加载；跨平台差异集中在这一个小文件，主体配置两边永远相同 |
 | `switch-pi-agent.py` | 主脚本。扫描进程表找到所有运行中的 Pi Agent，定位其所在的 Kitty Tab / Byobu 窗格与工作目录，用 `fzf` 交互选择后跳转（按 Kitty Tab 分组展示；子行的 tmux 状态栏信息与底部 tab 栏逐格对齐；✅ 子行在名称后附完成时刻，头部显示本次弹窗的加载耗时） |
-| `kitty-tab-sync.ts` | Pi 扩展。综合 `agent_start` / `agent_settled`、阻塞式 UI prompt 与 watchdog 生命周期，用 pane 级 `@pi_running` / `@pi_done`（并记录完成时刻 `@pi_done_at`）作事实源，写逐窗口 `@pi_win`（tmux 窗口栏 ⏳ 运行中 / ✅ 已完成待关注）与会话级 `@pi_total`（kitty 标题 ⏳N ✅M）；每次状态变化 5 秒后用零宽 `@pi_nonce` 再推一次标题，兜住「断网正好卡在推送那一刻」；跑完发 BEL 让 kitty 的 Dock 图标跳动 |
+| `kitty-tab-sync.ts` | Pi 扩展。综合 `agent_start` / `agent_settled`（含事件自带的 `aborted` 标志）与阻塞式 UI prompt，用 pane 级 `@pi_running` / `@pi_done`（并记录完成时刻 `@pi_done_at`）作事实源，写逐窗口 `@pi_win`（tmux 窗口栏 ⏳ 运行中 / ✅ 已完成待关注）与会话级 `@pi_total`（kitty 标题 ⏳N ✅M）；每次状态变化 5 秒后用零宽 `@pi_nonce` 再推一次标题，兜住「断网正好卡在推送那一刻」；跑完发 BEL 让 kitty 的 Dock 图标跳动 |
 | `tmux-pane-command.py` | tmux 状态栏 helper。当 `pane_current_command` 只能看到沙盒 wrapper `enclave` 时，从前台 leader 的完整 `enclave run ...` 启动命令直接提取真实应用名 |
 | `tmux-pane-repo.py` | tmux 状态栏 helper。用 git 求出 pane 工作目录的 `<项目名>/<位置>`：主仓为 `main`，linked worktree 为 `wt:<worktree 名>`，非 git 目录输出空串。一次调用同时供 `@pi_repo` 与 `@pi_where`，也是 picker 侧同一事实源（`#()` 在 `list-panes` 里不执行，只能另调） |
 | `tmux-pi-ack.py` | tmux 状态栏 helper（`after-select-window` / `after-select-pane` hook，以及 `MouseDown1Status` 绑定调用）。切到或点中某个 window 时把该 window 的 ✅（done-unseen）清成已读，并立即重算 `@pi_win` / `@pi_total`；负责「看一眼即已读」的即时生效 |
@@ -77,8 +77,8 @@ Pi Coding Agent 的终端多路复用工具集：用 `fzf` 选择并跳转到运
 - 窗口级 `@pi_win`：tmux/byobu 窗口栏每格显示三态——有 pane 在跑为 `⏳`（优先于 ✅）、有 pane 跑完待关注为 `✅`、否则为空（均不带数字）；`✅` 会在该 pane 下一轮运行、出现阻塞式 prompt、切换 session（`/new` / `/resume` / `/fork`）、进程退出，或**切到 / 点中该 window（ack，见 `tmux-pi-ack.py`）**时清除
 - 会话级 `@pi_total`：本 session 计数 `⏳N ✅M`（N=运行中、M=已完成待关注；为 0 的部分省略，全 0 则整段不显示），供 kitty tab 标题（`set-titles-string`）；放 session 级，新开的 tmux 窗口也能立即显示
 - 标题补发：tmux 只在**渲染出的字符串变化**时推 OSC，推过就记进 client 缓存。断网正好卡在推的那一瞬，OSC 丢了而缓存已是新值，重连后 tmux 认为「没变化」，kitty 的 tab 永远停在旧状态。所以每次状态变化后再推一次：`set-titles-string` 末尾挂一个 session 级 `@pi_nonce`（一个零宽字符，tab 上不可见、picker 解 tag 时被忽略），5 秒后翻成另一个——字符串变了，tmux 必须重推。网络正常时这是一次多余的重复；断网时这一份会落进 tsshd 的断线缓存（它 3 秒收不到心跳后改把 PTY 输出存内存，上限 1000 行，重连时一起 flush），于是跟着重连补出来。不用轮询、空闲零流量、状态不变就一个字节都不发
-- 与 `pi-extension-watchdog` 通过 `pi.events` 同步生命周期：watchdog 的 `running` 只表示它自己处于监控/armed 状态（空会话自启动时也会为真），因此仅在**本进程已跑过至少一轮**后，才用它作为「单轮 `agent_settled` 后仍会续跑」的抑制项继续保持 ⏳；否则空会话会误亮。用户按 `Esc` 中止一轮时 watchdog 会广播 `interrupted: true`（此时 `running` 仍为真）：表示本次空闲不会再续跑，故立即清掉 ⏳，且不置 ✅——这一轮并非「真正跑完」；等用户发下一条真实消息、watchdog 清回 `interrupted: false` 后恢复正常。只有 watchdog 停止/挂起且当前 agent 已结束时才置 ✅
-- 阻塞式 UI prompt（如 plan 评审）期间临时视为等待用户，不显示运行中；prompt 结束后按 agent/watchdog 真值恢复
+- 生命周期只看 host 事件，不镜像任何插件状态：`agent_start` 置 ⏳，`agent_settled` 落定。settle 事件自带 `aborted` 标志——被中止的一轮（Esc 打断、run-limit 熔断、会话替换）是「被打断」而非「跑完」：不置 ✅、不发 BEL，等下一个 `agent_start` 清除。watchdog v3.1 的续跑倒计时在 `agent_before_settle` 边界内阻塞进行，settle 根本不会触发，所以 ⏳ 天然不闪断；run-limit 熔断同理，先 abort 再补发 steer（`triggerTurn`）开新一轮。曾通过 `pi.events` 镜像 `watchdog:state` 来抑制「settle 后仍会续跑」的早期 ✅，但那是 cross-plugin coordination redesign 文档禁止的 mirrored broadcast boolean（生产者死亡/重载后副本会撒谎），且 v3.1 之后该状态已不存在，已删
+- 阻塞式 UI prompt（如 plan 评审）期间临时视为等待用户，不显示运行中；prompt 结束后按 agent 真值恢复
 - 跑完发 BEL（`\a`）：kitty 的 `window_alert_on_bell`（默认 `yes`）收到 BEL 会让 Dock 图标跳动，这是 kitty 切到后台时唯一看得见的完成提醒（tmux 窗口栏 `✅`、kitty 标题 `✅M` 在后台都看不到）。tmux 默认会把 pane 的 BEL 转发给外层终端，与该 window 是否为当前窗口无关；BEL 只在真正跑完时发（Esc 打断、退出、`session_start` 校正、弹窗暂停都不发）。kitty 的 `🔔` tab 徽标（`bell_on_tab`）走 `tab_title_template` 的 `{bell_symbol}`，是另一回事
 - 所有对 tmux 的写调用收在 `StatusSink` 后面，便于将来接远端 sink
 

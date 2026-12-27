@@ -1,6 +1,6 @@
 ---
 created_at: 2026-11-20
-updated_at: 2026-12-16
+updated_at: 2026-12-27
 topic: watchdog-cross-plugin-coordination-redesign
 status: resolved
 verified_at: 2026-12-11 (real pi 1.9.0 load test of the pi-kit packages/watchdog copy — see 20261211-watchdog-real-pi-load-test.md)
@@ -126,7 +126,7 @@ pi.on("agent_before_settle", async (e, ctx) => {
 - **Stop payload carries `decision: "done" | "wait_user"`** (`publishStopped`; contracts `WatchdogStoppedPayload`) — the one narrow field that separates a real completion from a deliberate wait.
 - **Verification-gate v3.2 (tmux-subagent)**: NO `agent_before_settle` registration. Check window tracked from public transcript artifacts via `message_start` (nudge opens; continuation/stopped/fold closes — same source as run-limit's freeze), so no `watchdog:state:query`/`watchdog:state` handshake and no registration-order dependency; a resumed session starts with no live window, which matches the watchdog's in-memory window. Settle = completion boundary by host semantics; gate stays silent on `event.aborted` and on a consumed `wait_user` stop. Done-refusal stays a `tool_call` interception (stopWatchdog's paneOnStop fires inside the tool call — a boundary gate is too late to stop it).
 - **Contracts package is the wire-protocol leaf**: zero-dep constants + payload types (`pi-watchdog:*` message types, event names, payload shapes), imported as a REGULAR dependency by watchdog/run-limit/tmux-subagent. This amends the "deleted: contracts indirection" decision: that verdict holds for behavior imports (graceful absence), but wire NAMES in a zero-side-effect leaf break neither loading nor absence — and the standalone raw-TS load experiment passed on pi 1.9.0 (value + type imports via node_modules symlink; negative control errors cleanly).
-- Still open: goal-mode migration remains dropped; kitmux/pi-vcc still mirror state.
+- Still open: goal-mode migration remains dropped; pi-vcc still mirrors state. kitmux kitty-tab-sync de-mirrored (2026-12-27): it now derives finish/interrupted from `agent_settled`'s host-provided `aborted` flag and no longer consumes `watchdog:state` — see kitmux handover 20261227-kitty-tab-sync-demirror-run-limit-false-bell.md.
 
 ### v3 design (kept for the other plugins; 2b superseded by v3.1 above; V's part superseded by v3.2 gate design above)
 
