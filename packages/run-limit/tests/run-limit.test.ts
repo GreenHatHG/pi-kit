@@ -44,7 +44,9 @@ describe("run-limit extension", () => {
 		await streamFor(61 * 60_000);
 		await settle();
 		expect(rt.sentMessages).toHaveLength(2);
-		expect(rt.statusBars.get("run-limit")).toContain("fired");
+		// REGRESSION (stale timer): settle must clear the status line — an aborted run never
+		// emits stream "done"/tool end, so the tick kept counting a frozen ⏱ after the reply stopped.
+		expect(rt.statusBars.get("run-limit")).toBeUndefined();
 		teardown();
 	});
 

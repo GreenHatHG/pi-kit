@@ -60,8 +60,11 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 	let toolLoopFires = 0;
 	let tick: ReturnType<typeof setInterval> | undefined;
 	let lastTickAt = 0;
+	// False once the run settles; keeps the 1s tick from repainting a stale status line.
+	let runActive = false;
 
 	function resetExchange(): void {
+		runActive = false;
 		workMs = null;
 		pendingMs = 0;
 		lastStreamTick = null;
@@ -95,7 +98,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 	function updateStatus(ctx: ExtensionContext | undefined): void {
 		if (!ctx) return;
 		try {
-			if (!cfg || cfg.maxrunMinutes === 0 || displayMs() === 0) {
+			if (!cfg || cfg.maxrunMinutes === 0 || displayMs() === 0 || !runActive) {
 				ctx.ui.setStatus(STATUS_KEY, undefined);
 				return;
 			}
@@ -158,6 +161,22 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		updateStatus(currentCtx);
 	}
 
+	// Runs can end without a stream "done" or a tool end (Esc, ctx.abort, mid-tool kill).
+	// Finalize here or the tick keeps counting a stale pendingMs/toolStartedAt after settle.
+	function finalizeRun(): void {
+		if (toolStartedAt !== null) {
+			if (workMs === null) workMs = 0;
+			workMs += Date.now() - toolStartedAt;
+			toolStartedAt = null;
+		}
+		if (lastStreamTick !== null) {
+			lastStreamTick = null;
+			pendingMs = 0;
+		} else {
+			commitPending();
+		}
+	}
+
 	// The tick has no event ctx; abort needs the latest live one.
 	let currentCtx: ExtensionContext | undefined;
 	function ctxAbort(): void {
@@ -187,6 +206,9 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("agent_settled", () => {
+		finalizeRun();
+		runActive = false;
+		updateStatus(currentCtx);
 		deliverPendingSteers();
 	});
 
@@ -194,6 +216,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 		if (!cfg || cfg.maxrunMinutes === 0) return;
 		const ev = event.assistantMessageEvent;
 		if (!ev) return;
+		runActive = true;
 		if (ev.type === "start") {
 			lastStreamTick = null; // TTFT does not count.
 			pendingMs = 0;
@@ -241,6 +264,7 @@ export default function runLimitExtension(pi: ExtensionAPI): void {
 			argsKey: canonicalizeArgs(event.args),
 			round: toolRound,
 		});
+		runActive = true;
 		if (!cfg || cfg.maxrunMinutes === 0 || watchdogFrozen) return;
 		toolStartedAt = Date.now();
 	});
