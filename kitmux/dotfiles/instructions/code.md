@@ -11,12 +11,10 @@
 
 # Workflow
 
-```
 ## Effort Scaling
 
 - Small, well-defined tasks: inspect the relevant files, make the change, run a focused check, and finish.
 - Substantive or ambiguous tasks: investigate first and follow the workflow below.
-```
 
 ## SOP Sequence
 ### Phase 1: Check Memory (Before reading multiple code files)
