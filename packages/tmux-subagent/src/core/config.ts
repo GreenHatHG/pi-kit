@@ -96,6 +96,8 @@ function writeKitTmuxSubagent(patch: Record<string, unknown>): void {
 export interface VerificationSettings {
 	enabled: boolean;
 	minChangedFiles: number;
+	/** "session" while a /verification session override is active, else "global" (settings.json / default). */
+	scope: "session" | "global";
 }
 
 /** Rounds one human reply buys. Fixed in code on purpose: a brake tunable in the same JSON is not a brake. */
@@ -104,16 +106,26 @@ export const ROUND_LIMIT = 3;
 /** Consecutive FAILs after which the round asks for triage instead of another blind fix. */
 export const FAIL_SOFT_LIMIT = 2;
 
+// Session-scope /verification override. Module state, not settings.json: the file is the global
+// channel by design, and a session toggle must die with the session.
+let sessionVerificationEnabled: boolean | undefined;
+
+export function setSessionVerification(enabled: boolean | undefined): void {
+	sessionVerificationEnabled = enabled;
+}
+
 export function resolveVerification(): VerificationSettings {
-	const enabled = kitRaw("verificationEnabled");
+	const raw = kitRaw("verificationEnabled");
+	const global = typeof raw === "boolean" ? raw : true;
 	const min = kitRaw("verificationMinChangedFiles");
 	return {
-		enabled: typeof enabled === "boolean" ? enabled : true,
+		enabled: sessionVerificationEnabled ?? global,
 		minChangedFiles: typeof min === "number" && min > 0 ? Math.floor(min) : 3,
+		scope: sessionVerificationEnabled === undefined ? "global" : "session",
 	};
 }
 
-/** Write piKit.tmuxsubagent.verificationEnabled (the /verification toggle, applies immediately). */
+/** Write piKit.tmuxsubagent.verificationEnabled (the /verification --global persist path). */
 export function writeVerificationConfig(patch: { enabled?: boolean }): void {
 	if (patch.enabled !== undefined) writeKitTmuxSubagent({ verificationEnabled: patch.enabled });
 }

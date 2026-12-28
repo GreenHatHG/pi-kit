@@ -175,8 +175,8 @@ advisor 早期是「自包含 context + 简报」的流程，靠 pi-vcc 把主�
 
 开关与命令：
 
-- `/verification` 面板式开关，**立即生效**（门在决策时现读配置，不像 advisor 的开关要重启），页脚常驻显示当前状态。
-- **默认开启**：不需要任何配置，`piKit.tmuxsubagent` 里没有 `verificationEnabled` 也照样拦截。只有显式写 `"verificationEnabled": false`（或用 `/verification` 关掉）才停用。
+- `/verification [on|off] [--global]` 开关，**立即生效**（门在决策时现读配置，不像 advisor 的开关要重启），页脚常驻显示当前状态。默认只改**本会话**（内存态，settings.json 不动，页脚显示 `(session)`，会话结束即失效）；加 `--global` 才写入 `piKit.tmuxsubagent.verificationEnabled` 并清掉会话覆盖（其他会话在下一次读取时跟上）。
+- **默认开启**：不需要任何配置，`piKit.tmuxsubagent` 里没有 `verificationEnabled` 也照样拦截。只有显式写 `"verificationEnabled": false`（或用 `/verification --global off`）才停用。
 
 ### 刹车：别让「改一版 → 验一轮 → 又 FAIL」无限转
 

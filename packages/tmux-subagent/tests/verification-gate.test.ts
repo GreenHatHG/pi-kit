@@ -19,6 +19,7 @@ import { useGateEnv } from "./gate-env";
 const cfg = (patch: Partial<VerificationSettings> = {}): VerificationSettings => ({
 	enabled: true,
 	minChangedFiles: 3,
+	scope: "global",
 	...patch,
 });
 
@@ -128,7 +129,7 @@ describe("refusals", () => {
 test("with no config at all the gate is on and needs 3 files", () => {
 	const env = useGateEnv({});
 	try {
-		expect(resolveVerification()).toEqual({ enabled: true, minChangedFiles: 3 });
+		expect(resolveVerification()).toEqual({ enabled: true, minChangedFiles: 3, scope: "global" });
 	} finally {
 		env.restore();
 	}
