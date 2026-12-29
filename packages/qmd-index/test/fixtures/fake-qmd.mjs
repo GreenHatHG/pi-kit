@@ -3,6 +3,9 @@
 import { appendFileSync } from "node:fs";
 
 const sub = process.argv[2];
+if (process.env.FAKE_QMD_SLOW_MS) {
+	await new Promise((r) => setTimeout(r, Number(process.env.FAKE_QMD_SLOW_MS)));
+}
 if (process.env.FAKE_QMD_LOG) {
 	appendFileSync(process.env.FAKE_QMD_LOG, `${sub}\n`);
 }

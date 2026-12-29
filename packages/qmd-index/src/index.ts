@@ -50,8 +50,9 @@ export default function (pi: ExtensionAPI, options?: { lockPath?: string }): voi
 		running = true;
 		const files = [...dirty];
 		dirty.clear();
-		ctx?.ui?.setStatus?.("qmd-index", "updating index…");
 		try {
+			// inside try so a throw still hits finally's lock/running release
+			ctx?.ui?.setStatus?.("qmd-index", "updating index…");
 			const upd = await runQmd(["update"], UPDATE_TIMEOUT_MS, prefix);
 			if (!upd.ok) {
 				await reportFailure("update", upd.output, files);
@@ -85,10 +86,12 @@ export default function (pi: ExtensionAPI, options?: { lockPath?: string }): voi
 	});
 
 	// pi fires agent_settled only when no retry/compaction/queued follow-up remains,
-	// so the flush never runs mid-work.
-	pi.on("agent_settled", async (_event, context) => {
+	// so the flush never runs mid-work. Fire-and-forget: awaiting here keeps pi's
+	// _isEmittingAgentSettled true, which defers every user prompt until qmd finishes
+	// (up to 8 min) — the UI looks exclusively locked with "updating index…".
+	pi.on("agent_settled", (_event, context) => {
 		ctx = context;
-		await flush();
+		void flush();
 	});
 
 	pi.on("session_shutdown", async (_event, context) => {

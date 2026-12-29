@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeEach, expect, test, vi } from "vitest";
 import { type AgentDirEnv, useAgentDir, writePiKitSection } from "pi-kit-config/testing";
 import qmdIndex from "../src/index";
 import { acquireLock, releaseLock } from "../src/lock";
@@ -52,7 +52,22 @@ function ctxOf(fake: FakePi) {
 }
 
 async function settle(fake: FakePi): Promise<void> {
+	// The handler is fire-and-forget, but it sets "updating index…" synchronously
+	// before its first await, so a started flush is always visible here. Wait for it
+	// to clear; a flush that never started (no dirty files, held lock) returns at once.
+	// Only status entries from this settle count — earlier settles left stale clears.
+	const marker = fake.ui.status.length;
 	await fake.handlers.get("agent_settled")?.({}, ctxOf(fake));
+	await vi.waitFor(
+		() => {
+			const recent = fake.ui.status.slice(marker);
+			const updating = recent.some(([k, v]) => k === "qmd-index" && v !== undefined);
+			if (!updating) return;
+			const cleared = recent.some(([k, v]) => k === "qmd-index" && v === undefined);
+			expect(cleared, "flush still running").toBe(true);
+		},
+		{ timeout: 10_000, interval: 20 },
+	);
 }
 
 beforeEach(() => {
@@ -62,6 +77,7 @@ beforeEach(() => {
 	process.env.FAKE_QMD_LOG = logPath;
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
 	delete process.env.FAKE_QMD_EMBED_FAIL;
+	delete process.env.FAKE_QMD_SLOW_MS;
 });
 
 afterAll(() => {
@@ -71,6 +87,7 @@ afterAll(() => {
 	delete process.env.FAKE_QMD_LOG;
 	delete process.env.FAKE_QMD_UPDATE_FAIL;
 	delete process.env.FAKE_QMD_EMBED_FAIL;
+	delete process.env.FAKE_QMD_SLOW_MS;
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -151,6 +168,19 @@ test("held lock skips the flush without spawning", async () => {
 	await settle(fake);
 	expect(fake.entries.length).toBe(1);
 });
+
+test("settled handler returns before qmd finishes, flush completes in background", async () => {
+	process.env.FAKE_QMD_SLOW_MS = "2000";
+	const fake = createFakePi();
+	fake.handlers.get("tool_call")!({ toolName: "write", input: { path: "/tmp/a.md" } }, {});
+	const start = Date.now();
+	await fake.handlers.get("agent_settled")?.({}, ctxOf(fake));
+	// If the handler awaited the flush, pi would defer every user prompt for 4s+ here.
+	expect(Date.now() - start).toBeLessThan(1500);
+	await vi.waitFor(() => expect(fake.entries.length).toBe(1), { timeout: 10_000, interval: 20 });
+	expect(readFileSync(logPath, "utf8")).toBe("update\nembed\n");
+	delete process.env.FAKE_QMD_SLOW_MS;
+}, 15_000);
 
 test("session_shutdown flushes dirty paths", async () => {
 	const fake = createFakePi();
