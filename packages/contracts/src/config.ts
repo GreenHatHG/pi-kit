@@ -74,6 +74,7 @@ export interface TmuxSubagentKitConfig {
 	advisorDisabledModels?: string[] | undefined;
 	/** Advisor assistant-message rounds before a forced submit_verdict turn; 0 = unlimited (30-min timeout still applies). */
 	advisorMaxRounds?: number | undefined;
+	/** false = verification off as a whole: gate inert and the tool deactivated (not exposed to the model) at session start. A trusted project's .pi/settings.json overrides the global value. */
 	verificationEnabled?: boolean | undefined;
 	verificationMinChangedFiles?: number | undefined;
 	/** Entry file of the web-access extension checkout; its directory is loaded in panes. */

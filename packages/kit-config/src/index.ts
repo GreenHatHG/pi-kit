@@ -1,9 +1,11 @@
 // Shared runtime reader for the pi-kit settings section. The ONLY config channel is the
 // piKit.<plugin> subsection of the GLOBAL settings.json (~/.pi/agent/settings.json, or
 // PI_CODING_AGENT_DIR), read from disk on every call. Project-level piKit overrides are
-// deliberately not supported: pi's ExtensionAPI only exposes global+project merged settings,
+// deliberately not supported HERE: pi's ExtensionAPI only exposes global+project merged settings,
 // pi.getSettings() throws while extension factories run, and the in-app config panels persist
 // to the global file — so the global file is the single source reads and writes both use.
+// (Exception: tmuxsubagent's verificationEnabled reads the merged settings via pi.getSettings()
+// at session_start, which also picks up a trusted project's .pi/settings.json.)
 // Reads never throw: a missing/broken settings file yields undefined, and scalar coercion
 // falls back per field, so a broken key degrades to the default instead of disabling the plugin.
 

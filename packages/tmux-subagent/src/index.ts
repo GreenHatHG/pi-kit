@@ -76,7 +76,8 @@ export default async function (pi: ExtensionAPI) {
 		launchSub(pi, question, context, taskMode, [], { parentSessionId, writeOptions }),
 	);
 
-	// tool always registered; the gate reads its enabled flag at decision time, not load time
+	// tool always registered; when verificationEnabled resolves false, session_start deactivates it
+	// (not exposed to the model) and the gate reads its enabled flag at decision time, not load time
 	const verificationGate = setupVerificationGate(pi);
 	setupVerification(pi, verificationGate, (question, context, _sessionFile, parentSessionId, userWords, writeOptions) =>
 		launchSub(pi, question, context, verificationMode, [], { parentSessionId, userWords, writeOptions }),

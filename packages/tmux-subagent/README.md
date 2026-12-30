@@ -175,8 +175,10 @@ advisor 早期是「自包含 context + 简报」的流程，靠 pi-vcc 把主�
 
 开关与命令：
 
-- `/verification [on|off] [--global]` 开关，**立即生效**（门在决策时现读配置，不像 advisor 的开关要重启），页脚常驻显示当前状态。默认只改**本会话**（内存态，settings.json 不动，页脚显示 `(session)`，会话结束即失效）；加 `--global` 才写入 `piKit.tmuxsubagent.verificationEnabled` 并清掉会话覆盖（其他会话在下一次读取时跟上）。
-- **默认开启**：不需要任何配置，`piKit.tmuxsubagent` 里没有 `verificationEnabled` 也照样拦截。只有显式写 `"verificationEnabled": false`（或用 `/verification --global off`）才停用。
+- 一个键管到底：`piKit.tmuxsubagent.verificationEnabled`，`false` = **整体关闭**——门不生效，且 `session_start` 时用 `setActiveTools` 把 `verification` 工具从模型面前移除（工具本身仍注册，所以 `/verification on` 能当场恢复，不用重启；变化在下一个 agent turn 生效）。会话覆盖 > 项目配置 > 全局配置，页脚显示生效层：`(session)` / `(project)` / 无后缀。
+- `/verification [on|off] [--global]` 开关，**立即生效**（可见性和门一起切：off 时工具被隐藏、门关闭；on 只恢复本模块自己隐藏过的工具，CLI `--exclude-tools` 等外部隐藏不会被推翻）。默认只改**本会话**（内存态，settings.json 不动，会话结束即失效）；加 `--global` 才写入 `piKit.tmuxsubagent.verificationEnabled` 并清掉会话覆盖。
+- **项目级关闭**：在受信任项目的 `<project>/.pi/settings.json` 里写 `piKit.tmuxsubagent.verificationEnabled: false`，该项目下整体关闭。读取走 pi 自己的 `getSettings()`（全局+项目合并，项目部分只在项目已信任时存在——不绕过 pi 的项目信任机制；factory 阶段它不可用，所以是 `session_start` 时读一次缓存进会话）。
+- **默认开启**：不需要任何配置，任何一层都没有 `verificationEnabled: false` 也照样拦截。
 
 ### 刹车：别让「改一版 → 验一轮 → 又 FAIL」无限转
 

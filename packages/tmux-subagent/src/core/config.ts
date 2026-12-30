@@ -94,10 +94,11 @@ function writeKitTmuxSubagent(patch: Record<string, unknown>): void {
 }
 
 export interface VerificationSettings {
+	/** false = verification off as a whole: the gate is inert AND the tool is not exposed to the model. */
 	enabled: boolean;
 	minChangedFiles: number;
-	/** "session" while a /verification session override is active, else "global" (settings.json / default). */
-	scope: "session" | "global";
+	/** Which layer decided: the /verification session override, the project settings, or global/default. */
+	scope: "session" | "project" | "global";
 }
 
 /** Rounds one human reply buys. Fixed in code on purpose: a brake tunable in the same JSON is not a brake. */
@@ -114,14 +115,28 @@ export function setSessionVerification(enabled: boolean | undefined): void {
 	sessionVerificationEnabled = enabled;
 }
 
+// Project-scope value, captured once per session_start from pi.getSettings() (global+project merged;
+// the project part is only there when the project is trusted). Module state, like the session
+// override: getSettings() throws while factories run, so it cannot be read at load time.
+let projectVerificationEnabled: boolean | undefined;
+
+export function setProjectVerification(enabled: boolean | undefined): void {
+	projectVerificationEnabled = enabled;
+}
+
 export function resolveVerification(): VerificationSettings {
 	const raw = kitRaw("verificationEnabled");
 	const global = typeof raw === "boolean" ? raw : true;
 	const min = kitRaw("verificationMinChangedFiles");
 	return {
-		enabled: sessionVerificationEnabled ?? global,
+		enabled: sessionVerificationEnabled ?? projectVerificationEnabled ?? global,
 		minChangedFiles: typeof min === "number" && min > 0 ? Math.floor(min) : 3,
-		scope: sessionVerificationEnabled === undefined ? "global" : "session",
+		scope:
+			sessionVerificationEnabled !== undefined
+				? "session"
+				: projectVerificationEnabled !== undefined
+					? "project"
+					: "global",
 	};
 }
 
