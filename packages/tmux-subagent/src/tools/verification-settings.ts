@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
+	readGlobalVerification,
 	resolveVerification,
 	setProjectVerification,
 	setSessionVerification,
@@ -119,7 +120,11 @@ export function setupVerificationSettings(pi: ExtensionAPI): void {
 			note: "Capture the merged (project-aware) verificationEnabled once per session and align tool visibility with it",
 		},
 		(_event: unknown, ctx: ExtensionContext) => {
-			setProjectVerification(readMergedVerification(pi));
+			const merged = readMergedVerification(pi);
+			// pi.getSettings() merges global+project, so a value from the global file looks project-set.
+			// Attribute to project only when the merged value differs from the global file's own value.
+			const effectiveGlobal = readGlobalVerification() ?? true;
+			setProjectVerification(merged !== undefined && merged !== effectiveGlobal ? merged : undefined);
 			reconcileToolVisibility(pi);
 			paintStatus(ctx);
 		},

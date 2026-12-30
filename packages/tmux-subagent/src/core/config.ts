@@ -140,6 +140,12 @@ export function resolveVerification(): VerificationSettings {
 	};
 }
 
+/** verificationEnabled from the GLOBAL settings.json only; undefined = unset (default on). */
+export function readGlobalVerification(): boolean | undefined {
+	const raw = kitRaw("verificationEnabled");
+	return typeof raw === "boolean" ? raw : undefined;
+}
+
 /** Write piKit.tmuxsubagent.verificationEnabled (the /verification --global persist path). */
 export function writeVerificationConfig(patch: { enabled?: boolean }): void {
 	if (patch.enabled !== undefined) writeKitTmuxSubagent({ verificationEnabled: patch.enabled });

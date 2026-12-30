@@ -7,9 +7,9 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { setProjectVerification, setSessionVerification } from "../src/core/config";
+import { resolveVerification, setProjectVerification, setSessionVerification } from "../src/core/config";
 import { setupVerificationSettings } from "../src/tools/verification-settings";
-import { type GateEnv, useGateEnv } from "./gate-env";
+import { type GateEnv, useGateEnv, writeGateConfig } from "./gate-env";
 
 let env: GateEnv;
 
@@ -147,5 +147,35 @@ describe("verification tool visibility", () => {
 		await h.runCommand("on --global");
 		expect(h.active()).toEqual(["read", "bash"]); // project still says off
 		expect(h.notices.some((m) => m.includes("project .pi/settings.json still keeps it off"))).toBe(true);
+	});
+});
+
+describe("verification scope attribution", () => {
+	// pi.getSettings() is global+project merged, so a value that only exists in the global file must
+	// not be labelled "project" — otherwise the status bar reads (project) with no project settings.
+	test("merged value equal to the global file's is global, not project", async () => {
+		env = useGateEnv({ verificationEnabled: true });
+		const h = mockPi(["read", "bash", "verification"], true);
+		setupVerificationSettings(h.pi);
+		await h.fireSessionStart();
+		expect(resolveVerification().scope).toBe("global");
+	});
+
+	test("merged value differing from the global file's is project", async () => {
+		env = useGateEnv({ verificationEnabled: false });
+		const h = mockPi(["read", "bash"], true);
+		setupVerificationSettings(h.pi);
+		await h.fireSessionStart();
+		const cfg = resolveVerification();
+		expect(cfg.enabled).toBe(true);
+		expect(cfg.scope).toBe("project");
+	});
+
+	test("global file unset (default on) with merged true is global", async () => {
+		writeGateConfig(env, {});
+		const h = mockPi(["read", "bash", "verification"], true);
+		setupVerificationSettings(h.pi);
+		await h.fireSessionStart();
+		expect(resolveVerification().scope).toBe("global");
 	});
 });
