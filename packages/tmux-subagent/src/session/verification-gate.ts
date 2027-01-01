@@ -44,6 +44,11 @@ type LedgerEntry =
 	| { kind: "change"; path: string; mtime: number }
 	| { kind: "exclude"; path: string; reason: string }
 	| { kind: "prune"; path: string; reason: string }
+	| { kind: "auto-request"; prompt: string }
+	| { kind: "auto-start"; artifactPath: string; exitFile: string; done: string; guidance: string }
+	| { kind: "auto-reminder" }
+	| { kind: "auto-handoff" }
+	| { kind: "auto-clear" }
 	| { kind: "verifier"; artifactPath: string }
 	| { kind: "verdict"; verdict: Verdict; artifactPath: string; paths: string[] }
 	/** Real human input: a new burst with a fresh round budget. */
@@ -63,8 +68,19 @@ export interface GateState {
 	pending: PendingChange[];
 	/** The verifier run in flight ("" = none). */
 	verifierArtifactPath: string;
-	/** The pending set when the verifier started: its verdict covers these and nothing edited after. */
 	verifierSnapshot: PendingChange[];
+	/** Automatic verification follow-through, separate from verdict bookkeeping. */
+	automatic:
+		| {
+				phase: "requested" | "running" | "handoff";
+				prompt?: string;
+				artifactPath?: string;
+				exitFile?: string;
+				done?: string;
+				guidance?: string;
+				reminders: number;
+		  }
+		| undefined;
 	lastVerdict?: { verdict: Verdict; paths: string[]; artifactPath: string } | undefined;
 	nudgedBurst: number;
 	warnedBurst: number;
@@ -79,6 +95,7 @@ function emptyState(): GateState {
 		pending: [],
 		verifierArtifactPath: "",
 		verifierSnapshot: [],
+		automatic: undefined,
 		lastVerdict: undefined,
 		nudgedBurst: 0,
 		warnedBurst: 0,
@@ -105,6 +122,23 @@ export function applyLedger(s: GateState, entry: LedgerEntry): void {
 		s.roundsUsed += 1;
 		s.verifierArtifactPath = entry.artifactPath;
 		s.verifierSnapshot = s.pending.map((c) => ({ ...c }));
+	} else if (entry.kind === "auto-request") {
+		s.automatic = { phase: "requested", prompt: entry.prompt, reminders: 0 };
+	} else if (entry.kind === "auto-start") {
+		s.automatic = {
+			phase: "running",
+			artifactPath: entry.artifactPath,
+			exitFile: entry.exitFile,
+			done: entry.done,
+			guidance: entry.guidance,
+			reminders: 0,
+		};
+	} else if (entry.kind === "auto-reminder") {
+		if (s.automatic) s.automatic.reminders += 1;
+	} else if (entry.kind === "auto-handoff") {
+		if (s.automatic) s.automatic.phase = "handoff";
+	} else if (entry.kind === "auto-clear") {
+		s.automatic = undefined;
 	} else if (entry.kind === "verdict") {
 		// old entries carry no path list: fall back to what the verifier saw
 		const covered = entry.paths ?? s.verifierSnapshot.map((c) => c.path);
@@ -227,7 +261,7 @@ export interface VerificationGate {
 	/** Mark known /tmp scratch files excluded without deleting or moving them. */
 	exclude(paths: string[], reason: string): { excluded: string[]; skipped: string[]; rejected: string[] };
 	refusalToVerify(): string | undefined;
-	recordVerifierStarted(artifactPath: string): void;
+	recordVerifierStarted(artifactPath: string, exitFile?: string, done?: string, guidance?: string): void;
 	/** Undefined when nothing is running, the report is missing, the round covered no file, or no verdict line yet. `expectedArtifactPath` records only if that verifier is still the running one. */
 	recordVerdictFromReport(expectedArtifactPath?: string): Verdict | undefined;
 }
@@ -412,47 +446,96 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 			},
 		);
 
-		// one message per burst, built from live state at delivery time
+		// Auto verification runs inside the settle boundary so kitty only sees the final settle.
 		onEvent(
 			pi,
-			"agent_settled",
-			{
-				where: "session/verification-gate.ts:settle message",
-				note: "On the completion settle with unverified non-trivial changes: one coalesced message per burst, rendered from live state",
-			},
-			async (event: unknown, _ctx: ExtensionContext) => {
-				// a user abort is the user acting, not the model finishing: stay quiet
-				if ((event as { aborted?: boolean } | undefined)?.aborted === true) return;
-				// pi only settles when no boundary handler requested a continuation, so this settle IS a
-				// completion boundary; a wait_user stop is the one model-driven stop that is not one
-				if (waitUserStop) {
+			"agent_before_settle",
+			{ where: "session/verification-gate.ts:auto boundary", note: "Continue automatic verification before settle" },
+			(event: unknown) => {
+				const e = event as { entries?: unknown[]; continue?: boolean; outcome?: string };
+				if (e.outcome === "aborted" || waitUserStop) {
 					waitUserStop = false;
-					return;
+					return undefined;
 				}
-
 				const cfg = resolveVerification();
-				if (!cfg.enabled) return;
+				if (!cfg.enabled || checkWindowOpen || e.continue) return undefined;
 				reconcile();
-				if (state.nudgedBurst === state.burst) return;
-				// a spent burst already refused edits and rounds: another message adds nothing
-				if (state.roundsUsed >= ROUND_LIMIT) return;
+				const entries = e.entries ?? [];
+				const continueWith = (text: string) => ({
+					entries: [
+						...entries,
+						{ type: "custom_message", customType: "pi-kit:verification-gate", content: text, display: true },
+					],
+					continue: true,
+				});
+				const automatic = state.automatic;
+				if (automatic?.phase === "requested") {
+					if (automatic.reminders >= 8) {
+						record({ kind: "auto-clear" });
+						return continueWith(
+							"Automatic verification was not started after repeated prompts. Report that verification did not run; do not claim it passed.",
+						);
+					}
+					record({ kind: "auto-reminder" });
+					return continueWith(automatic.prompt ?? "Run the verification tool for the changed files.");
+				}
+				if (automatic?.phase === "running") {
+					if (automatic.exitFile && automatic.artifactPath && existsSync(automatic.exitFile)) {
+						const exitCode = readFileSync(automatic.exitFile, "utf8").trim();
+						let verdict: Verdict | undefined;
+						try {
+							const report = readFileSync(automatic.artifactPath, "utf8");
+							const detailsPath = join(dirname(automatic.artifactPath), "details.md");
+							if (existsSync(detailsPath) && statSync(detailsPath).size > 0) verdict = parseVerdict(report);
+						} catch {
+							verdict = undefined;
+						}
+						if (exitCode === "0" && verdict) {
+							record({
+								kind: "verdict",
+								verdict,
+								artifactPath: automatic.artifactPath,
+								paths: state.verifierSnapshot.map((c) => c.path),
+							});
+							record({ kind: "auto-handoff" });
+							return continueWith(
+								`Verification finished. Read and process ${automatic.artifactPath}, then report the outcome.`,
+							);
+						}
+						record({ kind: "auto-handoff" });
+						return continueWith(
+							`Verification exited with status ${exitCode || "missing"} or without a valid complete report. Inspect ${automatic.artifactPath} and ${automatic.exitFile}; explain the failure and do not claim verification passed.`,
+						);
+					}
+					if (automatic.reminders >= 8) {
+						record({ kind: "auto-clear" });
+						return continueWith(
+							`Automatic verification did not finish after repeated waits. Inspect ${automatic.artifactPath}, ${automatic.exitFile}, and the verifier session; report the failure.`,
+						);
+					}
+					record({ kind: "auto-reminder" });
+					return continueWith(
+						automatic.guidance ?? `Run tmux wait-for for the verifier, then read ${automatic.artifactPath}.`,
+					);
+				}
+				if (automatic?.phase === "handoff") {
+					record({ kind: "auto-clear" });
+					return undefined;
+				}
+				if (state.nudgedBurst === state.burst || state.roundsUsed >= ROUND_LIMIT) return undefined;
 				const paths = distinctPaths(state.pending);
-				if (paths.length < cfg.minChangedFiles) return;
-
-				record({ kind: "nudge" });
+				if (paths.length < cfg.minChangedFiles) return undefined;
 				const ticket = ticketOf(state);
-				const where = state.verifierArtifactPath
-					? `You already started a round: read its report at ${state.verifierArtifactPath}.`
-					: `Run the verification tool now with the original task and these files: ${paths.join(", ")} (round ${state.roundsUsed + 1} of ${ROUND_LIMIT}).`;
+				const where = `Run the verification tool now with the original task and these files: ${paths.join(", ")} (round ${state.roundsUsed + 1} of ${ROUND_LIMIT}).`;
 				const stale =
 					ticket === "stale"
 						? ` These files changed after verdict ${state.lastVerdict?.verdict}, so that verdict no longer covers them.`
 						: "";
 				const triage = state.failStreak >= FAIL_SOFT_LIMIT ? ` ${triageNote(state.failStreak)}` : "";
-				pi.sendUserMessage(
-					`${GATE_PREFIX} ${paths.length} changed file(s) are unverified: ${paths.join(", ")}.${stale} ${where} Run verification, or use action "exclude" for throwaway scratch files under /tmp. Exclusion does not delete files. Do not exclude project deliverables or user-requested outputs. Do not report completion until the remaining files are covered by a verdict.${triage}`,
-					{ deliverAs: "followUp" },
-				);
+				const prompt = `${GATE_PREFIX} ${paths.length} changed file(s) are unverified: ${paths.join(", ")}.${stale} ${where} Run verification, or use action "exclude" for throwaway scratch files under /tmp. Exclusion does not delete files. Do not exclude project deliverables or user-requested outputs. Do not report completion until the remaining files are covered by a verdict.${triage}`;
+				record({ kind: "nudge" });
+				record({ kind: "auto-request", prompt });
+				return continueWith(prompt);
 			},
 		);
 
@@ -522,9 +605,12 @@ export function setupVerificationGate(pi: ExtensionAPI): VerificationGate {
 			reconcile();
 			return refuseVerification(state, resolveVerification());
 		},
-		recordVerifierStarted(artifactPath: string): void {
+		recordVerifierStarted(artifactPath: string, exitFile?: string, done?: string, guidance?: string): void {
 			reconcile();
 			record({ kind: "verifier", artifactPath });
+			if (state.automatic?.phase === "requested" && exitFile && done) {
+				record({ kind: "auto-start", artifactPath, exitFile, done, guidance: guidance ?? "" });
+			}
 		},
 		recordVerdictFromReport(expectedArtifactPath?: string) {
 			if (!isMain) return undefined;

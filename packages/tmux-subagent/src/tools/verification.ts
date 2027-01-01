@@ -176,7 +176,7 @@ export function setupVerification(pi: ExtensionAPI, gate: VerificationGate, laun
 			);
 			if (r.ok) {
 				if (r.artifactPath && r.exitFile) {
-					gate.recordVerifierStarted(r.artifactPath);
+					gate.recordVerifierStarted(r.artifactPath, r.exitFile, r.done, r.text);
 					watchVerifierVerdict(gate, r.artifactPath, r.exitFile);
 				}
 				// Brief/reply go through appendEntry to the TUI only, not into the LLM context

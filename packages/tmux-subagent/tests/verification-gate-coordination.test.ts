@@ -30,6 +30,7 @@ function mockPi() {
 	const lifecycle = new Map<string, ((...a: unknown[]) => unknown)[]>();
 	const bus = new Map<string, ((...a: unknown[]) => unknown)[]>();
 	const sent: { text: string; opts?: unknown }[] = [];
+	const boundaries: ((...a: unknown[]) => unknown)[] = [];
 	const warnings: string[] = [];
 	const entries: unknown[] = [];
 	const subscribe = (m: Map<string, ((...a: unknown[]) => unknown)[]>, ch: string, h: (...a: unknown[]) => unknown) => {
@@ -41,7 +42,10 @@ function mockPi() {
 		for (const h of m.get(ch) ?? []) await h(...a);
 	};
 	const pi = {
-		on: (ch: string, h: (...a: unknown[]) => unknown) => subscribe(lifecycle, ch, h),
+		on: (ch: string, h: (...a: unknown[]) => unknown) => {
+			if (ch === "agent_before_settle") boundaries.push(h);
+			else subscribe(lifecycle, ch, h);
+		},
 		events: {
 			on: (ch: string, h: (...a: unknown[]) => unknown) => subscribe(bus, ch, h),
 			emit: (ch: string, data: unknown) => {
@@ -70,7 +74,32 @@ function mockPi() {
 		sent,
 		warnings,
 		entries,
-		settle: (aborted = false) => fire(lifecycle, "agent_settled", { aborted }, ctx),
+		settle: async (aborted = false) => {
+			let shouldContinue = false;
+			let boundaryEntries: unknown[] = [];
+			for (const handler of boundaries) {
+				const result = (await handler(
+					{ entries: boundaryEntries, continue: shouldContinue, outcome: aborted ? "aborted" : "completed" },
+					ctx,
+				)) as { entries?: unknown[]; continue?: boolean } | undefined;
+				if (result?.entries) boundaryEntries = result.entries;
+				if (result?.continue !== undefined) shouldContinue = result.continue;
+			}
+			if (shouldContinue) {
+				for (const entry of boundaryEntries as { content?: string }[])
+					if (entry.content) sent.push({ text: entry.content });
+				return;
+			}
+			await fire(lifecycle, "agent_settled", { aborted }, ctx);
+		},
+		boundaryOnly: async () => {
+			let result: unknown;
+			for (const handler of boundaries)
+				result = await handler({ entries: [], continue: false, outcome: "completed" }, ctx);
+			const output = result as { entries?: { content?: string }[]; continue?: boolean } | undefined;
+			for (const entry of output?.entries ?? []) if (entry.content) sent.push({ text: entry.content });
+			return output;
+		},
 		start: () => fire(lifecycle, "session_start", {}, ctx),
 		/** A saved transcript message: this is how the gate tracks the watchdog's check window. */
 		messageStart: (customType: string) =>
@@ -127,10 +156,10 @@ describe("verification gate × watchdog check window", () => {
 	test("after the check-turn done passes, the settle message carries the demand", async () => {
 		const rt = mockPi();
 		setupVerificationGate(rt.pi);
-		await rt.change();
+		for (let i = 0; i < 3; i++) await rt.change();
 		rt.messageStart("pi-watchdog:nudge");
 		await rt.callTool("watchdog_decide", { decision: "done" });
-		rt.pi.events.emit("watchdog:stopped", { reason: "ai-stop", decision: "done", suspended: false });
+		rt.messageStart("pi-watchdog:continuation");
 		await rt.settle();
 		expect(rt.sent).toHaveLength(1);
 		expect(rt.sent[0]!.text).toContain("unverified");
@@ -189,22 +218,51 @@ describe("verification gate × settle message", () => {
 		expect(gate.state.pending.map((c) => c.path)).not.toContain(projectFile);
 		expect(gate.state.pending.map((c) => c.path)).not.toContain(tmpFile);
 	});
-	test("five edits produce ONE message, not five", async () => {
+	test("five edits produce ONE boundary message, not five", async () => {
 		const rt = mockPi();
 		setupVerificationGate(rt.pi);
 		for (let i = 0; i < 5; i++) await rt.change();
 		await rt.settle();
 		expect(rt.sent).toHaveLength(1);
 		expect(rt.sent[0]!.text).toContain("unverified");
+		expect(rt.sent[0]!.text).toContain("Run the verification tool now");
 	});
 
-	test("the message is sent once per burst, however often the session settles", async () => {
+	test("automatic verifier completion is handed to the agent before final settle", async () => {
 		const rt = mockPi();
-		setupVerificationGate(rt.pi);
-		await rt.change();
+		const gate = setupVerificationGate(rt.pi);
+		for (let i = 0; i < 3; i++) await rt.change();
 		await rt.settle();
+		const artifact = join(env.dir, "auto-result.md");
+		const details = join(env.dir, "details.md");
+		const exitFile = join(env.dir, "auto-exit");
+		writeFileSync(artifact, "VERDICT: PASS\n");
+		writeFileSync(details, "details\n");
+		writeFileSync(exitFile, "0\n");
+		gate.recordVerifierStarted(artifact, exitFile, "verify-done", "tmux wait guidance");
 		await rt.settle();
-		expect(rt.sent).toHaveLength(1);
+		expect(rt.sent.at(-1)?.text).toContain("Read and process");
+		expect(gate.state.automatic?.phase).toBe("handoff");
+		await rt.settle();
+		expect(gate.state.automatic).toBeUndefined();
+	});
+
+	test("nonzero verifier exit cannot be reported as PASS", async () => {
+		const rt = mockPi();
+		const gate = setupVerificationGate(rt.pi);
+		for (let i = 0; i < 3; i++) await rt.change();
+		await rt.settle();
+		const artifact = join(env.dir, "failed-exit-result.md");
+		const details = join(env.dir, "failed-exit-details.md");
+		const exitFile = join(env.dir, "failed-exit-code");
+		writeFileSync(artifact, "VERDICT: PASS\n");
+		writeFileSync(details, "details\n");
+		writeFileSync(exitFile, "98\n");
+		gate.recordVerifierStarted(artifact, exitFile, "verify-done", "tmux wait guidance");
+		await rt.settle();
+		expect(rt.sent.at(-1)?.text).toContain("status 98");
+		expect(rt.sent.at(-1)?.text).toContain("do not claim verification passed");
+		expect(gate.state.lastVerdict).toBeUndefined();
 	});
 
 	test("a human reply opens a new burst and the gate speaks again", async () => {
@@ -218,15 +276,14 @@ describe("verification gate × settle message", () => {
 		expect(rt.sent).toHaveLength(2);
 	});
 
-	test("an extension-injected message is not a new burst", async () => {
+	test("an unstarted automatic request reaches a bounded failure handoff", async () => {
 		const rt = mockPi();
-		setupVerificationGate(rt.pi);
-		await rt.change();
+		const gate = setupVerificationGate(rt.pi);
+		for (let i = 0; i < 3; i++) await rt.change();
 		await rt.settle();
-		await rt.input("extension"); // the watchdog, goal-mode, this gate's own message
-		await rt.change();
-		await rt.settle();
-		expect(rt.sent).toHaveLength(1);
+		for (let i = 0; i < 9; i++) await rt.settle();
+		expect(rt.sent.at(-1)?.text).toContain("verification did not run");
+		expect(gate.state.automatic).toBeUndefined();
 	});
 
 	test("a verified, untouched tree stays quiet", async () => {
