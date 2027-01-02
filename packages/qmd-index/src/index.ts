@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { acquireLock, LOCK_PATH, releaseLock } from "./lock";
 import { EMBED_TIMEOUT_MS, kitCommand, qmdCommand, runQmd, UPDATE_TIMEOUT_MS } from "./qmd";
-import { stripAnsi, summarize, tail } from "./summarize";
+import { stripAnsi, summarize } from "./summarize";
 
 export default function (pi: ExtensionAPI, options?: { lockPath?: string }): void {
 	// Durable qmd invocation override from the shared piKit.qmdindex section (default: sandbox-aware).
@@ -35,13 +35,11 @@ export default function (pi: ExtensionAPI, options?: { lockPath?: string }): voi
 			detail = `Full output: ${path}`;
 		} catch (error) {
 			detail = `Could not save failure log: ${error instanceof Error ? error.message : String(error)}`;
-			ctx?.ui?.notify?.(`qmd-index: ${summary}. ${detail}\nLast output: ${tail(output)}`, "error");
 			pi.appendEntry("qmd-index", { summary, output: `${summary}. ${detail}` });
 			return;
 		}
 		const message = `${summary}. ${detail}`;
 		pi.appendEntry("qmd-index", { summary: message, output: message });
-		ctx?.ui?.notify?.(`qmd-index: ${message}`, "error");
 	}
 
 	async function flush(): Promise<void> {

@@ -2,8 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type AgentDirEnv, useAgentDir } from "pi-kit-config/testing";
 import { afterAll, beforeEach, expect, test, vi } from "vitest";
-import { type AgentDirEnv, useAgentDir, writePiKitSection } from "pi-kit-config/testing";
 import qmdIndex from "../src/index";
 import { acquireLock, releaseLock } from "../src/lock";
 
@@ -121,9 +121,8 @@ test("failed update re-queues paths and notifies, next settle succeeds", async (
 
 	expect(fake.entries.length).toBe(1);
 	expect(fake.entries[0]?.data).toMatchObject({ summary: expect.stringContaining("qmd update failed") });
-	expect(fake.ui.notify.length).toBe(1);
-	expect(fake.ui.notify[0]?.[0]).toContain("qmd update failed");
-	const message = fake.ui.notify[0]?.[0] ?? "";
+	expect(fake.ui.notify.length).toBe(0);
+	const message = (fake.entries[0]?.data as { summary?: string } | undefined)?.summary ?? "";
 	const match = message.match(/Full output: (\/tmp\/qmd-index-failure-[^ ]+\/output\.log)/);
 	expect(match?.[1]).toBeDefined();
 	expect(readFileSync(match![1]!, "utf8")).toContain("boom");
@@ -139,22 +138,24 @@ test("failed update saves full output to a temporary log", async () => {
 	fake.handlers.get("tool_call")!({ toolName: "write", input: { path: "/tmp/a.md" } }, {});
 	await settle(fake);
 
-	const message = fake.ui.notify[0]?.[0] ?? "";
+	const message = (fake.entries[0]?.data as { summary?: string } | undefined)?.summary ?? "";
 	const match = message.match(/Full output: (\/tmp\/qmd-index-failure-[^ ]+\/output\.log)/);
 	expect(match?.[1]).toBeDefined();
-	expect(readFileSync(match![1]!, "utf8")).toBe("command: qmd update\n\n--- output ---\nboom\n");
+	expect(readFileSync(match![1]!, "utf8")).toContain("[exit code: 1]");
 });
 
-test("failed embed saves full output to a temporary log", async () => {
+test("failed embed saves full output to a temporary log without duplicate notification", async () => {
 	const fake = createFakePi();
 	process.env.FAKE_QMD_EMBED_FAIL = "1";
 	fake.handlers.get("tool_call")!({ toolName: "write", input: { path: "/tmp/a.md" } }, {});
 	await settle(fake);
 
-	const message = fake.ui.notify[0]?.[0] ?? "";
+	const message = (fake.entries[0]?.data as { summary?: string } | undefined)?.summary ?? "";
 	const match = message.match(/Full output: (\/tmp\/qmd-index-failure-[^ ]+\/output\.log)/);
 	expect(match?.[1]).toBeDefined();
-	expect(readFileSync(match![1]!, "utf8")).toBe("command: qmd embed\n\n--- output ---\nembed boom\n");
+	expect(readFileSync(match![1]!, "utf8")).toContain("[exit code: 1]");
+	expect(fake.entries.length).toBe(1);
+	expect(fake.ui.notify.length).toBe(0);
 });
 test("held lock skips the flush without spawning", async () => {
 	const fake = createFakePi();

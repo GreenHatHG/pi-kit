@@ -55,11 +55,14 @@ export function runQmd(
 			clearTimeout(timer);
 			resolve({ ok: false, output: String(err) });
 		});
-		child.on("close", (code) => {
+		child.on("close", (code, signal) => {
 			if (done) return;
 			done = true;
 			clearTimeout(timer);
-			resolve({ ok: code === 0, output });
+			resolve({
+				ok: code === 0,
+				output: `${output}${output.endsWith("\n") ? "" : "\n"}[exit code: ${code ?? "unknown"}${signal ? `, signal: ${signal}` : ""}]`,
+			});
 		});
 	});
 }

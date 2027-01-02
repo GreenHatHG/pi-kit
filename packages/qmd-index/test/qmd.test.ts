@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "vitest";
 import { type AgentDirEnv, useAgentDir, writePiKitSection } from "pi-kit-config/testing";
+import { afterEach, expect, test } from "vitest";
 import { kitCommand, qmdCommand, runQmd } from "../src/qmd";
 
 const saved = { ...process.env };
