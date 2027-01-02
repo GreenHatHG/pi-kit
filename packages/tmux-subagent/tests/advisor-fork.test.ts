@@ -11,7 +11,6 @@ vi.mock("node:fs", () => ({
 
 vi.mock("../src/core/config", () => ({
 	resolveAdvisorMaxRounds: () => 5,
-	DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS: 4000,
 }));
 vi.mock("../src/core/tmux", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../src/core/tmux")>()),

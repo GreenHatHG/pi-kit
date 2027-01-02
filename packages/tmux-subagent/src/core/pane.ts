@@ -14,7 +14,7 @@
 
 import { dirname, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { type DeliverableWriteOptions, resolveDeliverableWriteLimit } from "./config";
+import { resolveDeliverableWriteChunkMaxChars } from "./config";
 import type { SubagentPaths } from "./paths";
 
 /** Every name starts with `pi-kit-`, so it cannot collide with a pi flag or another extension's flag. */
@@ -70,14 +70,6 @@ function hasFlag(name: string): boolean {
 	return process.argv.slice(2).some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
 }
 
-export const DEFAULT_CHUNK_CHARS = 4000;
-
-function resolveChunkChars(chunkChars?: number | null): string | undefined {
-	if (chunkChars === null) return undefined;
-	const value = chunkChars ?? resolveDeliverableWriteLimit();
-	return value === undefined ? undefined : String(value);
-}
-
 /** Parsed once at factory time: the launch line never changes while the process lives. */
 export interface ProcessRole {
 	kind: "main" | "sub";
@@ -127,10 +119,7 @@ export function paneDetailsArtifact(): string | undefined {
 }
 
 /** pi CLI args for a task / web-research / verification pane. */
-export function paneFlags(
-	paths: SubagentPaths,
-	opts: { watchdog: boolean; detailsRequired?: boolean; writeOptions?: DeliverableWriteOptions },
-): string[] {
+export function paneFlags(paths: SubagentPaths, opts: { watchdog: boolean; detailsRequired?: boolean }): string[] {
 	const args = [
 		`--${PANE_FLAGS.pane}`,
 		`--${PANE_FLAGS.exitFile}`,
@@ -144,10 +133,8 @@ export function paneFlags(
 		`--${PANE_FLAGS.commitGuard}`,
 		"off",
 	];
-	const chunkChars = resolveChunkChars(
-		opts.writeOptions === undefined ? undefined : resolveDeliverableWriteLimit(opts.writeOptions),
-	);
-	if (chunkChars !== undefined) args.push(`--${PANE_FLAGS.chunkChars}`, chunkChars);
+	const chunkChars = resolveDeliverableWriteChunkMaxChars();
+	if (chunkChars !== undefined) args.push(`--${PANE_FLAGS.chunkChars}`, String(chunkChars));
 	if (opts.detailsRequired) args.push(`--${PANE_FLAGS.details}`);
 	if (opts.watchdog) args.push(`--${PANE_FLAGS.watchdog}`);
 	return args;

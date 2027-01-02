@@ -1,6 +1,6 @@
 /** Brief templates for the remaining modes. */
 import { WATCHDOG_TOOL } from "../completion/profile";
-import { type DeliverableWriteOptions, resolveDeliverableWriteLimit } from "../core/config";
+import { resolveDeliverableWriteChunkMaxChars } from "../core/config";
 
 function buildCompletionSection(useWatchdog: boolean): string {
 	if (!useWatchdog) return "";
@@ -11,8 +11,8 @@ function buildCompletionSection(useWatchdog: boolean): string {
 `;
 }
 
-function buildWriteSection(writeOptions: DeliverableWriteOptions | undefined, target = "core"): string {
-	const limit = resolveDeliverableWriteLimit(writeOptions);
+function buildWriteSection(target = "core"): string {
+	const limit = resolveDeliverableWriteChunkMaxChars();
 	return limit === undefined
 		? `- Write the complete ${target} report in one deliverable_append call. Use edit only to fix already-written text`
 		: `- Build the ${target} report with deliverable_append, one section per call, each chunk at most ${limit} characters. Use edit only to fix already-written text`;
@@ -24,7 +24,6 @@ export function buildTaskBrief(
 	artifactPath: string,
 	useWatchdog: boolean,
 	_userWords?: string,
-	writeOptions?: DeliverableWriteOptions,
 ): string {
 	return `# Task brief
 
@@ -36,7 +35,7 @@ ${context?.trim() || "(none)"}
 
 ## Deliverable
 - Write the deliverable to ${artifactPath}
-${buildWriteSection(writeOptions)}
+${buildWriteSection()}
 ${buildCompletionSection(useWatchdog)}
 ## Boundaries
 - Do not delegate or modify project files. Use only temporary files for probes.`;
@@ -48,7 +47,6 @@ export function buildVerificationBrief(
 	artifactPath: string,
 	useWatchdog: boolean,
 	userWords?: string,
-	writeOptions?: DeliverableWriteOptions,
 ): string {
 	const detailsPath = artifactPath.replace(/\/result\.md$/, "/details.md");
 	const tools = useWatchdog
@@ -83,8 +81,8 @@ ${context?.trim() || "(none given — inspect the repo)"}
 - Link details with [Full verification details](details.md).
 - Each failed point must include the check, expected result, actual result, and location when known.
 - Use deliverable_append target "details" for details.md, then target "core" for result.md. Both files must be non-empty.
-${buildWriteSection(writeOptions, "details")}
-${buildWriteSection(writeOptions, "core")}
+${buildWriteSection("details")}
+${buildWriteSection()}
 - End result.md with exactly one line: VERDICT: PASS, VERDICT: FAIL, or VERDICT: PARTIAL.
 ${buildCompletionSection(useWatchdog)}
 ## Boundaries
@@ -98,7 +96,6 @@ export function buildWebResearchBrief(
 	artifactPath: string,
 	useWatchdog: boolean,
 	_userWords?: string,
-	writeOptions?: DeliverableWriteOptions,
 ): string {
 	return `# Web research brief
 
@@ -110,7 +107,7 @@ ${context?.trim() || "(none)"}
 
 ## Deliverable
 - Write conclusions with source URLs to ${artifactPath}
-${buildWriteSection(writeOptions)}
+${buildWriteSection()}
 ${buildCompletionSection(useWatchdog)}
 ## Boundaries
 - Use web tools for web search and page fetch. Do not modify the project.`;

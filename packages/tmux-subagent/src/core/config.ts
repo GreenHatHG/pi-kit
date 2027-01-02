@@ -5,26 +5,6 @@ import { DEFAULT_MAX_ROUNDS } from "../launch/verdict";
 
 export { agentDir };
 
-export const DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS = 4000;
-
-export type DeliverableWriteMode = "single" | "chunked";
-
-export interface DeliverableWriteOptions {
-	maxChar?: number | undefined;
-	writeMode?: DeliverableWriteMode | undefined;
-}
-
-/** Resolve the cap for one launch. A request max_char always enables chunking. */
-export function resolveDeliverableWriteLimit(options: DeliverableWriteOptions = {}): number | undefined {
-	if (typeof options.maxChar === "number" && Number.isInteger(options.maxChar) && options.maxChar > 0) {
-		return options.maxChar;
-	}
-	if (options.writeMode === "single") return undefined;
-	if (options.writeMode === "chunked") {
-		return resolveDeliverableWriteChunkMaxChars() ?? DEFAULT_DELIVERABLE_WRITE_CHUNK_MAX_CHARS;
-	}
-	return resolveDeliverableWriteChunkMaxChars();
-}
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type ThinkingLevelName = (typeof THINKING_LEVELS)[number];
 

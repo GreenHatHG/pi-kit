@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { resolveDeliverableWriteChunkMaxChars } from "../src/core/config";
-import { DEFAULT_CHUNK_CHARS, PANE_FLAGS, paneFlags } from "../src/core/pane";
+import { PANE_FLAGS, paneFlags } from "../src/core/pane";
 import { chunkChars, pathIsAllowed, payloadChars, setupWriteFence } from "../src/session/write-fence";
 import { useAgentDir } from "./helpers/agent-dir";
 import { useArgv } from "./helpers/argv";
@@ -189,17 +189,10 @@ describe("paneFlags (launcher side)", () => {
 		expect(args[i + 1]).toBe("8000");
 	});
 
-	test("an unset cap is omitted for the default single-call mode", () => {
+	test("an unset cap is omitted (no chunk limit by default)", () => {
 		useOperatorCap(undefined);
 		const args = paneFlags(paths, { watchdog: true });
 		expect(args).not.toContain(`--${PANE_FLAGS.chunkChars}`);
-	});
-
-	test("chunked mode uses the safe fallback when no global cap is configured", () => {
-		useOperatorCap(undefined);
-		const args = paneFlags(paths, { watchdog: true, writeOptions: { writeMode: "chunked" } });
-		const i = args.indexOf(`--${PANE_FLAGS.chunkChars}`);
-		expect(args[i + 1]).toBe(String(DEFAULT_CHUNK_CHARS));
 	});
 
 	test("a missing or invalid setting resolves to no default cap", () => {

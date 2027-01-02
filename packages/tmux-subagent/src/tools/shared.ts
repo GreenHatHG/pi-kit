@@ -1,5 +1,4 @@
 import { Text } from "@earendil-works/pi-tui";
-import type { DeliverableWriteOptions } from "../core/config";
 
 export type LaunchFn = (
 	question: string,
@@ -8,8 +7,6 @@ export type LaunchFn = (
 	parentSessionId?: string,
 	/** verbatim user text; the verification brief adds it as ground truth */
 	userWords?: string,
-	/** request-level max_char / write_mode */
-	writeOptions?: DeliverableWriteOptions,
 ) => Promise<{
 	ok: boolean;
 	text: string;

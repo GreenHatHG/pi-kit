@@ -8,7 +8,6 @@ import {
 	resolveCompletion,
 	WATCHDOG_TOOL,
 } from "../completion/profile";
-import type { DeliverableWriteOptions } from "../core/config";
 import { paneFlags } from "../core/pane";
 import { kebab, resolvePaths, type SubagentPaths, shortId } from "../core/paths";
 import { runTmux, SOCKET, styleSubagentSession } from "../core/tmux";
@@ -137,7 +136,6 @@ export async function launchSub(
 		parentSessionId?: string | undefined;
 		/** verbatim user text; only the verification brief uses it */
 		userWords?: string | undefined;
-		writeOptions?: DeliverableWriteOptions | undefined;
 	},
 ): Promise<LaunchResult> {
 	if (!question.trim()) {
@@ -157,7 +155,7 @@ export async function launchSub(
 		return { ok: false, text: clash };
 	}
 
-	const brief = mode.brief(question, context, paths.artifactPath, useWatchdog, opts?.userWords, opts?.writeOptions);
+	const brief = mode.brief(question, context, paths.artifactPath, useWatchdog, opts?.userWords);
 	prepareRunDir(paths, brief);
 
 	// pi's single-value flags (--model/--tools/--system-prompt) are last-wins, so the caller's
@@ -166,7 +164,6 @@ export async function launchSub(
 		...paneFlags(paths, {
 			watchdog: useWatchdog,
 			...(mode.requiresDetails ? { detailsRequired: true } : {}),
-			...(opts?.writeOptions ? { writeOptions: opts.writeOptions } : {}),
 		}),
 		...completion.watchdogArgs,
 		...mode.presetFlags(useWatchdog),
