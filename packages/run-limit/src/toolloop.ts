@@ -18,7 +18,18 @@ export function canonicalizeArgs(value: unknown): string {
 }
 
 export function hashResult(result: unknown): string {
-	const text = typeof result === "string" ? result : (JSON.stringify(result) ?? "");
+	// Hash only the model-facing content text. The result object also carries per-call metadata
+	// (bash structuredContent.wall_time_seconds, details), which made identical outputs hash
+	// differently and silently disarmed the identical-run counter (2027-01-01 assembleDebug loop).
+	let text: string;
+	if (typeof result === "string") {
+		text = result;
+	} else if (result && typeof result === "object" && Array.isArray((result as { content?: unknown }).content)) {
+		const content = (result as { content: Array<{ text?: unknown }> }).content;
+		text = content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("\n");
+	} else {
+		text = JSON.stringify(result) ?? "";
+	}
 	return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 

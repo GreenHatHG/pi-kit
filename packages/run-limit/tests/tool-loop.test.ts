@@ -51,6 +51,27 @@ describe("repeated identical tool-call breaker", () => {
 		teardown();
 	});
 
+	it("REGRESSION (2027-01-01 assembleDebug loop): identical bash output with varying structuredContent still fires", async () => {
+		// Real bash results carry structuredContent.wall_time_seconds and details that differ on
+		// every call; only the model-facing content text must decide an identical-result run.
+		await setup({ runlimit: { maxrunMinutes: 30 } });
+		for (let i = 0; i < 4; i++) {
+			await toolCall({
+				name: "bash",
+				args: { command: "cd proj && ./gradlew assembleDebug -q 2>&1 | tail -15; ls -la apk" },
+				result: {
+					content: [{ type: "text", text: "-rw-r--r--@ 1 me staff 25050834 Jan 1 14:55 app-debug.apk" }],
+					details: {},
+					structuredContent: { output: "", truncated: false, exit_code: 0, wall_time_seconds: 0.1 * i },
+				},
+			});
+		}
+		expect(rt.aborts).toHaveLength(1);
+		await settle();
+		expect(rt.sentMessages).toHaveLength(1);
+		teardown();
+	});
+
 	it("identical args with DIFFERING results never fire (legit bash exploration re-runs)", async () => {
 		await setup({ runlimit: { maxrunMinutes: 30 } });
 		for (let i = 0; i < 20; i++) {
