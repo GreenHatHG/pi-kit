@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-10
-updated_at: 2026-12-12
+updated_at: 2027-01-02
 topic: pi-extension-run-limit-tool-call-loop-breaker
 status: resolved
 affected_modules: [pi-extension-run-limit]
@@ -17,6 +17,9 @@ A pi web-research sub-agent (2026-12-10, pi-kit) made 13 consecutive `get_search
   - **Failure Reason**: measured on the full corpus (2,380 sessions), a healthy session re-ran the same bash command 18x while its OUTPUT EVOLVED each time (legit exploration). Args-only fires on it. Args+identical-result matching removes every result-differing run >= 4 (all 3 were legit).
 - **Attempt**: threshold N=3 for all results.
   - **Failure Reason**: healthy per-session max identical run is p99 = 3 — N=3 sits ON the boundary. Without the control-tool allowlist N=3 fires on 31 sessions, 21 of them pure `stop_watchdog` repeats. N=4 + allowlist fires on 7 sessions, all 7 manually inspected = genuine stuck loops (0 false positives).
+- **Gotcha (found 2027-01-02, silent disarmer)**: hashing the whole `AgentToolResult` object kills the breaker for bash. A real bash result is `{content:[{type:"text",text}], details, structuredContent:{exit_code, wall_time_seconds, ...}}`. `wall_time_seconds` and `details` differ on EVERY call, so byte-identical model-facing text hashed differently every time, `runLen` reset to 1 on every call, and the `maxcall` breaker could NEVER fire for bash. Incident: 32 consecutive identical `./gradlew :app:assembleDebug … ; ls app-debug.apk` calls (locus-helper session 2027-01-01, 06:55–06:59) ran to the 30-min fuse with no loop abort. Tests missed it because every fixture passed a plain STRING result, not the real object shape.
+- **Attempt**: only exempt bash from result hashing, or keep hashing the object.
+  - **Failure Reason**: every tool result carries per-call metadata (`usage`, `details`, `durationMs`). Hash the model-facing text only: `content[].text` joined by newline, plus `typeof result === "string"` and `JSON.stringify` fallbacks.
 - **Attempt (found by verification data)**: allowing `watchdog_decide`/`stop_watchdog` repeats to count.
   - **Failure Reason**: these tools repeat BY DESIGN under watchdog nudges (max observed by-design run: 45 "continue" replies). They account for 21/31 corpus false positives at N=3. Must be allowlisted.
 - **Attempt**: comparing result text directly per call.
@@ -38,7 +41,7 @@ A pi web-research sub-agent (2026-12-10, pi-kit) made 13 consecutive `get_search
   - Known true loops all caught at 4: get_search_content x13 (2026-12-10), fetch_content x6 identical errors (same session), web_search x39 `Error: No query provided` (2026-12-04), bash x5/x4 stuck, edit x4 identical failing edit.
   - Scanner + raw stats: `/tmp/calib_scan.py`, `/tmp/calib_stats.pkl` (sub-agent deliverable: `/tmp/pi-sub-calibrate-a-repeated-identical-tool-call-loxr/result.md`).
 - **Key Changes**:
-  - `src/toolloop.ts`: `ToolLoopDetector.observe(name, argsKey, resultHash, isError, round)` -> run length; `canonicalizeArgs` (recursive key-sort JSON), `hashResult` (sha256/16).
+  - `src/toolloop.ts`: `ToolLoopDetector.observe(name, argsKey, resultHash, isError, round)` -> run length; `canonicalizeArgs` (recursive key-sort JSON), `hashResult` (sha256/16 of the model-facing text ONLY — see the 2027-01-02 gotcha).
   - `src/index.ts`: in-flight map `toolCallId -> {name, argsKey, round}` filled at start, consumed at end; `checkToolLoop` with per-exchange latch `toolLoopFires`; round counter `toolRound` incremented per assistant message start.
   - `src/config.ts`: `maxcall` key (default `DEFAULT_MAXCALL = 4`, 0 disables), `toolLoopText` steer line, `CONTROL_TOOLS` set.
 - **Minimal Code / Command Reference**:
@@ -55,10 +58,27 @@ A pi web-research sub-agent (2026-12-10, pi-kit) made 13 consecutive `get_search
   // detector: consecutive run of same key extends only when result hash AND isError match;
   // duplicates within one round (parallel batch) never extend
   ```
+  ```ts
+  // hashResult: hash only the model-facing content text, never the whole result object
+  export function hashResult(result: unknown): string {
+  	let text: string;
+  	if (typeof result === "string") {
+  		text = result;
+  	} else if (result && typeof result === "object" && Array.isArray((result as { content?: unknown }).content)) {
+  		const content = (result as { content: Array<{ text?: unknown }> }).content;
+  		text = content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("\n");
+  	} else {
+  		text = JSON.stringify(result) ?? "";
+  	}
+  	return createHash("sha256").update(text).digest("hex").slice(0, 16);
+  }
+  ```
   Config: `PI_RUN_LIMIT="maxrun=30 maxcall=4"` (0 disables). Verify: `pnpm test` (51 passing incl. 9 new call-loop tests), `pnpm typecheck`, `pnpm exec biome check src tests` (note: `pnpm check:biome` fails on a schema-version mismatch in biome.json even on a clean tree — pre-existing, not from this change).
 - **Verification (independent, 2026-12-10)**: adversarial verifier re-ran the suite plus 18 of its own probes against the real src (boundaries at exactly 2/3 and 3/4, parallel-batch round collapse, orphan tool_execution_end, args key-order vs array-order semantics, error→success flag flip mid-run resets the run, control-tool + delegation allowlists, latch and re-arm, malformed maxcall). All 10 acceptance criteria PASS, no regressions in fuse/thinking-loop/watchdog-freeze paths.
 
 ## 4. Hard Constraints for Future AI
+- ALWAYS hash only the model-facing `content[].text` — NEVER `JSON.stringify` the whole tool result object: bash `structuredContent.wall_time_seconds` / `details` change every call and silently disarm the identical-run counter.
+- ALWAYS test the breaker with the REAL `AgentToolResult` object shape (same content text, differing `structuredContent`), not just string results — a string-only fixture hides this whole bug class.
 - ALWAYS require identical RESULTS, not just identical args — args-only false-fires on legit exploration re-runs whose output evolves (real 18x bash case).
 - ALWAYS allowlist control tools (`stop_watchdog`, `watchdog_decide`) — they repeat by design; max by-design run observed: 45.
 - NEVER count parallel duplicates inside one assistant message as repeats — use the round counter.
